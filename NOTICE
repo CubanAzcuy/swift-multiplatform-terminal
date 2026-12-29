@@ -1,0 +1,10 @@
+Swift Multiplatform Terminal
+Copyright 2026 The SwiftMultiplatform Authors
+
+This product builds on Swift Multiplatform's runtime
+(https://github.com/CubanAzcuy/swift-multiplatform), parts of which are
+translated from the Android Open Source Project's Jetpack Compose under the
+Apache License, Version 2.0. Its NOTICE says what comes from where.
+
+The code in this repository is written for it and is licensed under the
+Apache License, Version 2.0. A copy is in `LICENSE`.
