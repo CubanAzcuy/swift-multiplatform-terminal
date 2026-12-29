@@ -31,12 +31,14 @@ final class FakeVMs: VMSource {
             VM(name: "backup-04", state: .off, word: "stopped", cpu: 0, memory: "-"),
             VM(name: "dns-05", state: reading % 9 == 8 ? .error : .ok, word: reading % 9 == 8 ? "failed" : "running", cpu: wave(0.05, 0.03, 1), memory: "0.2G"),
         ]
+        #if !os(Windows)     // Windows has no load average
         if withThisMachine {
             var load = [Double](repeating: 0, count: 3)
             getloadavg(&load, 3)
             let cores = Double(max(1, sysconf(Int32(_SC_NPROCESSORS_ONLN))))
             all.append(VM(name: "this computer", state: .ok, word: "load \((load[0] * 100).rounded() / 100)", cpu: min(1, load[0] / cores), memory: "-"))
         }
+        #endif
         return all
     }
 }

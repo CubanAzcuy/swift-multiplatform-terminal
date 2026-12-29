@@ -56,10 +56,17 @@ public struct SystemCommandRunner: CommandRunner {
         let separator: Character = ":", endings = [""]
         #endif
         if name.contains("/") || name.contains("\\") { return URL(fileURLWithPath: name) }
-        for folder in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: separator) {
+        // Windows spells the variable `Path`, and has no executable bit to ask for.
+        let paths = ProcessInfo.processInfo.environment.first { $0.key.uppercased() == "PATH" }?.value ?? ""
+        for folder in paths.split(separator: separator) {
             for ending in endings {
                 let path = String(folder) + "/" + name + ending
+                #if os(Windows)
+                var isFolder: ObjCBool = false
+                if FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), !isFolder.boolValue { return URL(fileURLWithPath: path) }
+                #else
                 if FileManager.default.isExecutableFile(atPath: path) { return URL(fileURLWithPath: path) }
+                #endif
             }
         }
         return nil
@@ -110,7 +117,11 @@ public struct SystemCommandRunner: CommandRunner {
                 }
                 readers.notify(queue: .global()) {
                     process.waitUntilExit()
+                    #if os(Windows)
+                    let code = process.terminationStatus       // no signals there; Foundation's reason is not to be trusted (seen: exit 3 called a signal)
+                    #else
                     let code = process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
+                    #endif
                     DispatchQueue.main.async { ChildProcesses.remove(process); done.resume(returning: code) }
                 }
             }

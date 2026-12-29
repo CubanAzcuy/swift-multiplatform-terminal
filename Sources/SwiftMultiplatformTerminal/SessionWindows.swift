@@ -1,9 +1,14 @@
 // Windows: the console in virtual terminal mode, so that the same escape codes go out and come in.
-// WRITTEN FROM THE DOCUMENTATION, NOT YET COMPILED OR RUN: there was no Windows machine.
+// Compiled on Windows 11 (ARM64, Swift 6.4.4) and run there through ssh's pseudo-console: keys, redrawing and the exit code work.
+// Not seen in a console window on the desktop, and the change of size is not tried.
 #if os(Windows)
 import Dispatch
 import WinSDK
 import ucrt
+
+/// The C library's `stdout` and `stderr`, which are macros there and so have no name in Swift.
+private var stdout: UnsafeMutablePointer<FILE>? { __acrt_iob_func(1) }
+private var stderr: UnsafeMutablePointer<FILE>? { __acrt_iob_func(2) }
 
 func standardOutputIsTerminal() -> Bool { _isatty(_fileno(stdout)) != 0 }
 func environmentValue(_ name: String) -> String? { getenv(name).map { String(cString: $0) } }
@@ -22,8 +27,8 @@ final class WindowsSession: TerminalSession {
 
     /// nil when there is no console.
     init?() {
-        guard let i = CreateFileW("CONIN$".wide, DWORD(GENERIC_READ | GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE), nil, DWORD(OPEN_EXISTING), 0, nil),
-              let o = CreateFileW("CONOUT$".wide, DWORD(GENERIC_READ | GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE), nil, DWORD(OPEN_EXISTING), 0, nil),
+        guard let i = CreateFileW("CONIN$".wide, DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE), nil, DWORD(OPEN_EXISTING), 0, nil),
+              let o = CreateFileW("CONOUT$".wide, DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE), nil, DWORD(OPEN_EXISTING), 0, nil),
               i != INVALID_HANDLE_VALUE, o != INVALID_HANDLE_VALUE else { return nil }
         input = i; output = o
         guard GetConsoleMode(input, &savedInput), GetConsoleMode(output, &savedOutput) else { return nil }

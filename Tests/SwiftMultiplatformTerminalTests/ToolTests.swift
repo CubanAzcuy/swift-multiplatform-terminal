@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 import SwiftMultiplatformRuntime
 @testable import SwiftMultiplatformTerminal
 
@@ -104,6 +105,22 @@ final class ToolTests: XCTestCase {
         XCTAssertEqual(t.events, [#"{"role":"step","label":"Build","state":"ok","value":"0.1s"}"#, #"{"role":"step","label":"Test","state":"FAIL","value":"0.3s exit 3"}"#,
                                   #"{"role":"step","label":"Ship","state":"skipped"}"#])
         XCTAssertEqual(t.exitCode, 1)
+    }
+
+    /// The real runner with a real command: its lines, in order, and its exit status.
+    func testARealCommand() async {
+        #if os(Windows)
+        let command = ["cmd", "/c", "echo one& echo two 1>&2& exit 3"]
+        #else
+        let command = ["/bin/sh", "-c", "echo one; echo two >&2; exit 3"]
+        #endif
+        var lines: [OutputLine] = []
+        let code = await SystemCommandRunner().run(command) { lines.append($0) }
+        XCTAssertEqual(code, 3)
+        XCTAssertEqual(lines.filter { !$0.isError }.map { $0.text.trimmingCharacters(in: .whitespaces) }, ["one"])
+        XCTAssertEqual(lines.filter(\.isError).map { $0.text.trimmingCharacters(in: .whitespaces) }, ["two"])
+        let missing = await SystemCommandRunner().run(["no-such-command-here"]) { _ in }
+        XCTAssertEqual(missing, 127)
     }
 
     func testConfirmAndSelect() {
