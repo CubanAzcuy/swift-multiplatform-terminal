@@ -1,0 +1,93 @@
+// Keys, and the bytes a terminal sends for them (the escape codes every terminal knows; no mouse, no Kitty protocol).
+
+public enum Key: Hashable, Sendable {
+    case up, down, left, right, tab, backTab, enter, escape, backspace, delete, home, end, pageUp, pageDown
+    /// What was typed, Space too.
+    case character(Character)
+    /// Ctrl with a letter, in lower case: Ctrl-C is `.control("c")`.
+    case control(Character)
+}
+
+public struct KeyEvent: Hashable, Sendable {
+    public var key: Key
+    public init(_ key: Key) { self.key = key }
+    public var character: Character? { if case let .character(c) = key { c } else { nil } }
+}
+
+/// Bytes into keys. An Escape byte with nothing after it waits: `flush` says that it was the key.
+struct KeyParser {
+    private var bytes: [UInt8] = []
+    /// An Escape or half a character is waiting for the rest.
+    var isWaiting: Bool { !bytes.isEmpty }
+
+    mutating func take(_ new: [UInt8]) -> [Key] { bytes += new; return parse(final: false) }
+    mutating func flush() -> [Key] { parse(final: true) }
+
+    private mutating func parse(final: Bool) -> [Key] {
+        var out: [Key] = [], i = 0
+        loop: while i < bytes.count {
+            let b = bytes[i]
+            if b >= 0x20 && b != 0x7F {
+                let n = b < 0x80 ? 1 : b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1
+                if i + n > bytes.count { if final { i = bytes.count }; break loop }
+                for c in String(decoding: bytes[i..<(i + n)], as: UTF8.self) { out.append(.character(c)) }
+                i += n
+                continue
+            }
+            switch b {
+            case 0x09: out.append(.tab); i += 1
+            case 0x0D, 0x0A: out.append(.enter); i += 1
+            case 0x7F, 0x08: out.append(.backspace); i += 1
+            case 0x1B:
+                guard i + 1 < bytes.count else {
+                    if final { out.append(.escape); i += 1 }
+                    break loop
+                }
+                let next = bytes[i + 1]
+                if next == 0x5B {          // CSI: parameters, then one final byte
+                    var end = i + 2
+                    while end < bytes.count && !(0x40...0x7E).contains(bytes[end]) { end += 1 }
+                    guard end < bytes.count else { if final { i = bytes.count }; break loop }
+                    let parameters = String(decoding: bytes[(i + 2)..<end], as: UTF8.self).split(separator: ";").map { Int($0) ?? 0 }
+                    switch bytes[end] {
+                    case 0x41: out.append(.up)
+                    case 0x42: out.append(.down)
+                    case 0x43: out.append(.right)
+                    case 0x44: out.append(.left)
+                    case 0x48: out.append(.home)
+                    case 0x46: out.append(.end)
+                    case 0x5A: out.append(.backTab)
+                    case 0x7E:
+                        switch parameters.first ?? 0 {
+                        case 1, 7: out.append(.home)
+                        case 4, 8: out.append(.end)
+                        case 3: out.append(.delete)
+                        case 5: out.append(.pageUp)
+                        case 6: out.append(.pageDown)
+                        default: break
+                        }
+                    default: break         // a key or an answer this parser does not know
+                    }
+                    i = end + 1
+                } else if next == 0x4F {   // SS3
+                    guard i + 2 < bytes.count else { if final { i = bytes.count }; break loop }
+                    switch bytes[i + 2] {
+                    case 0x41: out.append(.up)
+                    case 0x42: out.append(.down)
+                    case 0x43: out.append(.right)
+                    case 0x44: out.append(.left)
+                    case 0x48: out.append(.home)
+                    case 0x46: out.append(.end)
+                    default: break
+                    }
+                    i += 3
+                } else if next == 0x1B { out.append(.escape); i += 1 }
+                else { i += 2 }            // Alt with a key: not handled
+            case 0x01...0x1A: out.append(.control(Character(UnicodeScalar(b + 0x60)))); i += 1
+            default: i += 1
+            }
+        }
+        bytes.removeFirst(min(i, bytes.count))
+        return out
+    }
+}
