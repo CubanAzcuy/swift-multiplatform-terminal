@@ -7,7 +7,7 @@ import SwiftMultiplatformRuntime
 struct FakeCommands: CommandRunner {
     /// By the command's last argument: milliseconds, lines, exit code.
     var scripts: [String: (ms: Int, lines: [String], code: Int32)]
-    func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
+    @MainActor func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
         guard let script = scripts[arguments.last ?? ""] else { return 127 }
         let each = script.ms / max(1, script.lines.count)
         for line in script.lines { try? await delay(each); onLine(OutputLine(line)) }

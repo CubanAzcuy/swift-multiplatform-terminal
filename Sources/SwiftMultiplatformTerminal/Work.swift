@@ -50,7 +50,7 @@ public final class Job {
         for next in dependents { next.restart() }
     }
     var dependents: [Job] = []
-    func run() async {
+    @MainActor func run() async {
         guard state == .waiting else { return }
         let began = terminal.milliseconds
         state = .running(since: began)

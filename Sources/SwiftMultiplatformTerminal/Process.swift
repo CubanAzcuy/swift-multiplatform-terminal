@@ -12,16 +12,17 @@ public struct OutputLine: Hashable, Sendable {
 /// Runs a command. The real one starts a process; a test gives a fake one to `Terminal.commands`.
 public protocol CommandRunner {
     /// Calls `onLine` on the main thread for every line, and returns the exit status (128 + the signal when a signal ended it, 127 when it could not start).
-    func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32
+    /// On the main thread, like everything that touches state: a fake then runs in step with a test's clock, with no second thread to race it.
+    @MainActor func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32
 }
 
 public extension Terminal {
     /// Runs a program with its arguments: `await terminal.run("git", "pull") { line in ... }`.
-    @discardableResult func run(_ arguments: String..., onLine: @escaping (OutputLine) -> Void = { _ in }) async -> Int32 {
+    @MainActor @discardableResult func run(_ arguments: String..., onLine: @escaping (OutputLine) -> Void = { _ in }) async -> Int32 {
         await commands.run(arguments, onLine: onLine)
     }
     /// Runs a line of shell.
-    @discardableResult func shell(_ script: String, onLine: @escaping (OutputLine) -> Void = { _ in }) async -> Int32 {
+    @MainActor @discardableResult func shell(_ script: String, onLine: @escaping (OutputLine) -> Void = { _ in }) async -> Int32 {
         #if os(Windows)
         await commands.run(["cmd", "/c", script], onLine: onLine)
         #else
@@ -72,7 +73,7 @@ public struct SystemCommandRunner: CommandRunner {
         return nil
     }
 
-    public func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
+    @MainActor public func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
         guard let name = arguments.first, let file = Self.executable(name) else {
             onLine(OutputLine("\(arguments.first ?? "(nothing)"): command not found", isError: true))
             return 127
@@ -85,7 +86,8 @@ public struct SystemCommandRunner: CommandRunner {
         process.standardError = err
         // Started from the main thread: a child takes over the signal mask of the thread that starts it, and the threads
         // of Dispatch and of Swift's tasks block SIGTERM, which would make the command impossible to stop.
-        let problem: Error? = await MainActor.run { do { try process.run(); return nil } catch { return error } }
+        var problem: Error?
+        do { try process.run() } catch { problem = error }
         if let problem {
             onLine(OutputLine("\(name): \(problem.localizedDescription)", isError: true))
             return 127

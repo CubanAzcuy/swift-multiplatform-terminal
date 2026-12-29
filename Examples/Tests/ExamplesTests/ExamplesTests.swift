@@ -7,7 +7,7 @@ import SwiftMultiplatformTerminal
 /// Stands in for the shell: by a word of the script, how long it takes, what it prints and how it ends. The time is the test's clock.
 struct FakeShell: CommandRunner {
     var failTests = false
-    func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
+    @MainActor func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
         let script = arguments.last ?? ""
         if script.contains("fetched") { try? await delay(1000); onLine(OutputLine("fetched 3 packages")); return 0 }
         if script.contains("compiling") {
