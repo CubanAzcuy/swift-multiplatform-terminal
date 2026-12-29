@@ -87,9 +87,9 @@ func Monitor(source: @escaping () -> VMSource, every milliseconds: Int = 2000) {
             Field("LAST 10", .fixed(10)) { Sparkline(state.history[vm.name] ?? [], width: 10, maximum: 1) }
         }
         Shortcut("p", state.paused ? "resume" : "pause") { Task { @MainActor in await model.send(.togglePause) } }
-        Row(spacing: 1) {
+        Row(spacing: 3) {
+            Text(state.paused ? "paused" : "reading \(state.readings), every \(milliseconds / 1000) s", style: .dim)
             KeyHints()
-            Text(state.paused ? "· paused" : "· reading \(state.readings), every \(milliseconds / 1000) s", style: .dim)
         }
     }
 }

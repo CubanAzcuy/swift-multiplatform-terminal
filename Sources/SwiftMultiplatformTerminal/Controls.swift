@@ -55,31 +55,34 @@ public func Step(_ title: String, _ job: Job, detail: @escaping () -> Void = {})
     case let .failed(ms, code): word = "FAIL"; value = formatDuration(milliseconds: ms) + " exit \(code)"
     case .skipped: word = "skipped"
     }
-    Column(Modifier.meaning(Meaning(role: "step", label: title, value: value, state: word)).settled(state.isFinished)) {
-        Row(spacing: 1) {
-            switch state {
-            case .waiting:
-                Text("○", style: .dim)
-                Text(title, style: .dim, maxLines: 1)
-            case let .running(since):
-                Spinner()
-                Text(title, maxLines: 1)
-                RunningTime(since)
-            case .done:
-                Text("✓", color: .green)
-                Text(title, maxLines: 1)
-                Text(value ?? "", style: .dim)
-            case .failed:
-                Text("✗", color: .red)
-                Text(title, maxLines: 1)
-                Text(value ?? "", color: .red)
-            case .skipped:
-                Text("-", style: .dim)
-                Text(title, style: .dim, maxLines: 1)
-                Text("skipped", style: .dim)
+    // A step that is run again is a new row: the one that failed stays in the scrollback as it was.
+    key(job.attempt) {
+        Column(Modifier.meaning(Meaning(role: "step", label: title, value: value, state: word)).settled(state.isFinished)) {
+            Row(spacing: 1) {
+                switch state {
+                case .waiting:
+                    Text("○", style: .dim)
+                    Text(title, style: .dim, maxLines: 1)
+                case let .running(since):
+                    Spinner()
+                    Text(title, maxLines: 1)
+                    RunningTime(since)
+                case .done:
+                    Text("✓", color: .green)
+                    Text(title, maxLines: 1)
+                    Text(value ?? "", style: .dim)
+                case .failed:
+                    Text("✗", color: .red)
+                    Text(title, maxLines: 1)
+                    Text(value ?? "", color: .red)
+                case .skipped:
+                    Text("-", style: .dim)
+                    Text(title, style: .dim, maxLines: 1)
+                    Text("skipped", style: .dim)
+                }
             }
+            if state.isRunning { Box(Modifier.padding(left: 2)) { detail() } }
         }
-        if state.isRunning { Box(Modifier.padding(left: 2)) { detail() } }
     }
 }
 
@@ -124,9 +127,10 @@ public func ProgressBar(_ fraction: Double, modifier: Modifier = Modifier(), wid
 /// How many of `jobs` have ended.
 @Composable
 public func ProgressBar(of jobs: [Job], modifier: Modifier = Modifier(), width: Int? = nil, color: Color? = .green) {
-    let ended = jobs.filter(\.isFinished).count
+    // Done means done: a step that failed or was skipped does not fill the bar.
+    let ended = jobs.filter(\.state.succeeded).count
     bar(modifier.meaning(Meaning(role: "progress", label: "progress", value: "\(ended) of \(jobs.count)")), jobs.isEmpty ? 0 : Double(ended) / Double(jobs.count),
-        width: width, label: " \(ended) of \(jobs.count)", color: color)
+        width: width, label: " \(ended) of \(jobs.count)", color: jobs.contains(where: \.state.failed) ? .red : color)
 }
 
 /// A share of something that has a limit: green, yellow from `warnAt` on and red from `critAt` on, with `!` and `!!` after the number
@@ -174,7 +178,7 @@ public func Confirm(_ question: String, defaultAnswer: Bool = true, answeredBy: 
             if let flag { terminal.log("No terminal to ask \"\(question)\": pass \(flag) to answer yes."); terminal.finish(code: 2) } else { onAnswer(defaultAnswer) }
         }
     }
-    if !answeredBy {
+    if !answeredBy, terminal.isInteractive {
         Row(Modifier.focusable(highlight: false).onKeyEvent { event in
             switch event.key {
             case .character("y"), .character("Y"): onAnswer(true)
@@ -200,7 +204,8 @@ public func Shortcut(_ key: Character, _ label: String, enabled: Bool = true, ac
 /// The footer, written from the shortcuts that are declared: `r retry · q quit`.
 public func KeyHints() {
     func hints() -> String { Terminal.current?.host?.keyHints ?? "" }
-    Draw(size: { most, _ in (min(most, textWidth(hints())), 1) }) { scope in scope.write(hints(), style: .dim) }
+    // No keys, no row.
+    Draw(size: { most, _ in hints().isEmpty ? (0, 0) : (min(most, textWidth(hints())), 1) }) { scope in scope.write(hints(), style: .dim) }
 }
 
 /// One of a short list: arrows move, Enter chooses. Without a terminal it chooses `initial` at once.
@@ -252,8 +257,10 @@ final class TableLayout: Layout {
             let fills = fields.indices.filter { fields[$0].width == .fill }
             let room = c.maxWidth - spacing * max(0, count - 1)
             if !fills.isEmpty {
-                let rest = max(fills.count, room - fields.indices.filter { !fills.contains($0) }.reduce(0) { $0 + widths[$1] })
-                for (k, i) in fills.enumerated() { widths[i] = rest / fills.count + (k < rest % fills.count ? 1 : 0) }
+                // What is left over, but not less than a few cells of its content: after that the widest column gives way.
+                let least = fills.map { min(widths[$0], 6) }
+                let rest = max(least.reduce(0, +), room - fields.indices.filter { !fills.contains($0) }.reduce(0) { $0 + widths[$1] })
+                for (k, i) in fills.enumerated() { widths[i] = max(least[k], rest / fills.count + (k < rest % fills.count ? 1 : 0)) }
             }
             while widths.reduce(0, +) > room {
                 guard let widest = fields.indices.filter({ if case .fixed = fields[$0].width { false } else { widths[$0] > 1 } }).max(by: { widths[$0] < widths[$1] }) else { break }

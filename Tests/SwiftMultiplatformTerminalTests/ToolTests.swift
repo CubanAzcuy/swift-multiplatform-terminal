@@ -100,7 +100,7 @@ final class ToolTests: XCTestCase {
         let commands = FakeCommands(scripts: ["build": (100, ["x"], 0), "test": (300, [], 3), "ship": (200, [], 0)])
         let t = TerminalTest(columns: 60, interactive: false, commands: commands) { Deploy() }
         await t.advance(1000)
-        XCTAssertEqual(t.plainOutput, "ok Build 0.1s\nFAIL Test 0.3s exit 3\nskipped Ship\n██████████ 3 of 3\n")
+        XCTAssertEqual(t.plainOutput, "ok Build 0.1s\nFAIL Test 0.3s exit 3\nskipped Ship\n███░░░░░░░ 1 of 3\n")
         XCTAssertEqual(t.events, [#"{"role":"step","label":"Build","state":"ok","value":"0.1s"}"#, #"{"role":"step","label":"Test","state":"FAIL","value":"0.3s exit 3"}"#,
                                   #"{"role":"step","label":"Ship","state":"skipped"}"#])
         XCTAssertEqual(t.exitCode, 1)

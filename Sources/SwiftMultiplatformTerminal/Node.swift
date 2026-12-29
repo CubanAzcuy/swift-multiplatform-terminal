@@ -263,7 +263,11 @@ func wrapText(_ text: String, width: Int, maxLines: Int = unbounded, softWrap: B
                 lastSpace = nil
                 if cells + w > width { lines.append(line); line = ""; cells = 0 }
             }
-            if ch == " " { if cells >= width { continue }; lastSpace = line.endIndex }
+            if ch == " " {
+                // A space where the line is full ends it: the next word begins the next line.
+                if cells >= width { lines.append(line); line = ""; cells = 0; lastSpace = nil; continue }
+                lastSpace = line.endIndex
+            }
             line.append(ch); cells += w
         }
         lines.append(line)

@@ -171,7 +171,8 @@ final class PlainRunner {
 
 /// A settled node without a terminal: its meaning as a line, or as JSON; what has no meaning, as the text it would have shown.
 func plainText(_ entry: TerminalHost.Settled, events: Bool) -> String {
-    if events { return (entry.meaning ?? Meaning(role: "log", label: entry.canvas.text)).json + "\n" }
+    if events { return (entry.meaning ?? Meaning(role: "log", label: entry.line ?? entry.canvas.text)).json + "\n" }
     if let meaning = entry.meaning { return meaning.plainLine + "\n" }
+    if let line = entry.line { return line + "\n" }
     return entry.canvas.height > 0 ? entry.canvas.text + "\n" : ""
 }

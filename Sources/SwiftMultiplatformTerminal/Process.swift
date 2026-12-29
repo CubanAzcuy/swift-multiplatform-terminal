@@ -88,7 +88,13 @@ public struct SystemCommandRunner: CommandRunner {
         for fd in out + err { posix_spawn_file_actions_addclose(&actions, fd) }
         // A process group of its own: one signal stops the command and what it started.
         posix_spawnattr_init(&attributes)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        // And no signal blocked or ignored: a child takes over the mask of the thread that starts it, and the threads of
+        // Dispatch block nearly every signal, so without this the command could not be stopped with SIGTERM.
+        var none = sigset_t(), all = sigset_t()
+        sigemptyset(&none); sigfillset(&all)
+        posix_spawnattr_setsigmask(&attributes, &none)
+        posix_spawnattr_setsigdefault(&attributes, &all)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
         posix_spawnattr_setpgroup(&attributes, 0)
         var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
         var pid: pid_t = 0

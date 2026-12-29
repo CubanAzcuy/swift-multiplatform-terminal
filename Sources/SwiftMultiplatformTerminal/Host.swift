@@ -9,7 +9,13 @@ public final class Terminal {
     public internal(set) nonisolated(unsafe) static var current: Terminal?
 
     /// What the process ends with, for the shell's `$?`.
-    public var exitCode: Int32 = 0
+    /// What the process ends with. Until the tool sets one it is its jobs' result: 1 while one of them has failed, else 0.
+    public var exitCode: Int32 {
+        get { chosenCode ?? (failedJobs > 0 ? 1 : 0) }
+        set { chosenCode = newValue }
+    }
+    private var chosenCode: Int32?
+    var failedJobs = 0
     /// False when the output is a pipe or a file: then there are no keys and nothing is redrawn.
     public internal(set) var isInteractive = true
     /// Runs commands; a test puts a fake one here.
@@ -69,7 +75,8 @@ final class TerminalHost: ViewModelStoreOwner {
     private weak var focused: Node?
     /// Permanent lines not yet shown.
     private(set) var pendingLog: [Settled] = []
-    struct Settled { var canvas: Canvas; var meaning: Meaning? }
+    /// `line` is a permanent line as it was given: a file gets it whole, whatever the width.
+    struct Settled { var canvas: Canvas; var meaning: Meaning?; var line: String? }
     /// Keys that end the program when nobody used them.
     var quitKeys: Set<Key> = []
     private var idleFrames = 0
@@ -144,7 +151,7 @@ final class TerminalHost: ViewModelStoreOwner {
         let lines = wrapText(text, width: columns, overflow: .clip)
         var canvas = Canvas(width: columns, height: lines.count)
         for (i, line) in lines.enumerated() { canvas.write(line, 0, i, foreground: color, style: style) }
-        pendingLog.append(Settled(canvas: canvas, meaning: nil))
+        pendingLog.append(Settled(canvas: canvas, meaning: nil, line: text))
         onWake?()
     }
     func takeLog() -> [Settled] { defer { pendingLog = [] }; return pendingLog }
@@ -160,14 +167,16 @@ final class TerminalHost: ViewModelStoreOwner {
     }
     /// What the footer says: every shortcut that can be used now, then the keys that end the program.
     var keyHints: String {
+        guard terminal.isInteractive else { return "" }      // nobody to press them
         var parts = shortcuts.filter(\.enabled).map { "\($0.key) \($0.label)" }
         for case let .character(c) in quitKeys.sorted(by: { "\($0)" < "\($1)" }) { parts.append("\(c) quit") }
+        if !parts.isEmpty, !parts.contains(where: { $0.hasSuffix(" quit") }) { parts.append("esc quit") }
         return parts.joined(separator: " · ")
     }
     private var targets: [Node] { var list: [Node] = []; root.focusTargets(into: &list); return list }
     private var hasKeyTargets: Bool {
         if !quitKeys.isEmpty { return true }
-        func any(_ n: Node) -> Bool { !n.printed && (n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.modifier.shortcut != nil || n.children.contains(where: any)) }
+        func any(_ n: Node) -> Bool { !n.printed && (n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.modifier.shortcut?.enabled == true || n.children.contains(where: any)) }
         return any(root)
     }
     private func focus(_ node: Node?) {

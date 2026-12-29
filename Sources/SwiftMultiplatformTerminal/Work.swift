@@ -12,6 +12,7 @@ public enum JobState: Hashable, Sendable {
     public var isFinished: Bool { switch self { case .done, .failed, .skipped: true; default: false } }
     public var isRunning: Bool { if case .running = self { true } else { false } }
     public var succeeded: Bool { if case .done = self { true } else { false } }
+    public var failed: Bool { if case .failed = self { true } else { false } }
 }
 
 /// A command and what became of it. Everything here is snapshot state: reading it in a composable recomposes when it changes.
@@ -40,11 +41,15 @@ public final class Job {
     /// Once more, after it failed or was skipped.
     public func restart() {
         guard isFinished else { return }
+        if state.failed { terminal.failedJobs -= 1 }
         terminal.beginWork()
         lineStore.value = []
         state = .waiting
         attemptStore.value += 1
+        // What was skipped because of it gets its chance again.
+        for next in dependents { next.restart() }
     }
+    var dependents: [Job] = []
     func run() async {
         guard state == .waiting else { return }
         let began = terminal.milliseconds
@@ -58,7 +63,7 @@ public final class Job {
         let took = terminal.milliseconds - began
         state = code == 0 ? .done(milliseconds: took) : .failed(milliseconds: took, exitCode: code)
         // The tool's result is its jobs': one that failed makes the exit code say so.
-        if code != 0, terminal.exitCode == 0 { terminal.exitCode = 1 }
+        if code != 0 { terminal.failedJobs += 1 }
         terminal.endWork()
     }
 }
@@ -67,9 +72,15 @@ public final class Job {
 /// The program stays alive while a job waits or runs.
 public func rememberJob(_ arguments: String..., after: Job? = nil, when: Bool = true, file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) -> Job {
     let terminal = LocalTerminal.current
-    let job = remember(file: file, line: line, column: column) { Job(arguments, terminal) }
+    let job = remember(file: file, line: line, column: column) { () -> Job in
+        let job = Job(arguments, terminal)
+        after?.dependents.append(job)
+        return job
+    }
     let before = after?.state
-    let ready = when && (before == nil || before!.isFinished)
+    // What it waits for failed or was skipped: it need not wait for `when` to be skipped too.
+    let blocked = before.map { $0.isFinished && !$0.succeeded } ?? false
+    let ready = blocked || (when && (before == nil || before!.isFinished))
     LaunchedEffect(ready, job.attempt, file: file, line: line, column: column) { _ in
         guard ready else { return }
         if let before, !before.succeeded { job.skip() } else { await job.run() }
