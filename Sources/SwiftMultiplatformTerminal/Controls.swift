@@ -189,8 +189,8 @@ public func Confirm(_ question: String, defaultAnswer: Bool = true, answeredBy: 
             return true
         }, spacing: 1) {
             Text("?", color: .cyan, style: .bold)
-            Text(question)
-            Text(defaultAnswer ? "[Y/n]" : "[y/N]", style: .dim)
+            // One text, so that a narrow terminal wraps it between words and the hint stays whole.
+            Text(question + (defaultAnswer ? " [Y/n]" : " [y/N]"))
         }
     }
 }

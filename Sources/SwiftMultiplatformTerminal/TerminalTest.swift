@@ -52,7 +52,8 @@ public final class TerminalTest {
         repeat {
             let now = min(step, left)
             clock.nanos += Int64(now) * 1_000_000; left -= now
-            for _ in 0..<4 { pump(); await Task.yield() }
+            // An effect that awaits several things in a row needs a turn of the main queue for each: give it plenty.
+            for _ in 0..<16 { pump(); await Task.yield() }
         } while left > 0
         pump()
     }

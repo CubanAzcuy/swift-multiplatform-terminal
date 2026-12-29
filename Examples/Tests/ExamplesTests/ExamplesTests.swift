@@ -146,6 +146,30 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(t.exitCode, 1)
     }
 
+    /// A phone's terminal.
+    func testFortyColumns() async {
+        let t = TerminalTest(columns: 40, rows: 20, commands: FakeShell(failTests: true)) { [self] in Updater(options()) }
+        await t.advance(1500)
+        let rows = t.frame.split(separator: "\n").map(String.init)
+        XCTAssertEqual(rows.count, 8, t.frame)
+        XCTAssertTrue(rows.allSatisfy { textWidth($0) <= 40 }, t.frame)
+        XCTAssertEqual(rows.last, "██████░░░░░░░░░░░░░░░░░░░░░░░░ 1 of 5")
+        await t.advance(3000)
+        XCTAssertEqual(t.frame, "████████████░░░░░░░░░░░░░░░░░░ 2 of 5\nr retry the tests · esc quit")
+        XCTAssertEqual(t.scrollback, "✓ Fetch packages 1.0s\n✓ Build 2.0s\n✗ Run tests 1.0s exit 3\n- Install skipped\n- Restart services skipped")
+        t.close()
+        let asking = TerminalTest(columns: 40, rows: 20, commands: FakeShell()) { [self] in Updater(options()) }
+        await asking.advance(4500)
+        // The question wraps between words.
+        XCTAssertEqual(asking.frame, """
+            ? Install and restart the services?
+              [Y/n]
+            ○ Install
+            ○ Restart services
+            ██████████████████░░░░░░░░░░░░ 3 of 5
+            """)
+    }
+
     func testParameters() {
         guard case let .print(help) = updaterOptions.parse(["--help"]) else { return XCTFail() }
         XCTAssertTrue(help.contains("-y, --yes   Install without asking"), help)
@@ -186,14 +210,37 @@ final class MonitorTests: XCTestCase {
 
     func testNarrow() async {
         // The column that fills gives way first: the name is cut, the rest is whole.
-        let t = TerminalTest(columns: 56, rows: 12, quitOn: "q") { Monitor(source: { StillVMs() }) }
+        let t = TerminalTest(columns: 62, rows: 12, quitOn: "q") { Monitor(source: { StillVMs() }) }
         await t.idle()
         XCTAssertEqual(t.frame, """
-            VM        STATE      CPU                 MEM  LAST 10
-            nas-01    ● running  ███░░░░░░░  25%    6.1G           ▃
-            media-s…  ◐ paused   ░░░░░░░░░░   0%    3.4G           ▁
-            backup-…  ○ stopped  -                     -           ▁
+            VM              STATE      CPU                 MEM  LAST 10
+            nas-01          ● running  ███░░░░░░░  25%    6.1G           ▃
+            media-server-…  ◐ paused   ░░░░░░░░░░   0%    3.4G           ▁
+            backup-04       ○ stopped  -                     -           ▁
             reading 1, every 2 s   p pause · q quit
+            """)
+    }
+
+    /// A phone's terminal: the bar, the memory and the history give way to a number.
+    func testFortyColumns() async {
+        let t = TerminalTest(columns: 40, rows: 12, quitOn: "q") { Monitor(source: { StillVMs() }) }
+        await t.idle()
+        await t.advance(6000)
+        XCTAssertEqual(t.frame, """
+            VM                     STATE         CPU
+            nas-01                 ● running  100%!!
+            media-server-02        ◐ paused       0%
+            backup-04              ○ stopped       -
+            reading 4   p pause · q quit
+            """)
+        // Turned on its side, the phone shows the whole table again.
+        t.resize(columns: 70, rows: 12)
+        XCTAssertEqual(t.frame, """
+            VM                      STATE      CPU                 MEM  LAST 10
+            nas-01                  ● running  ██████████ 100%!!  6.1G        ▃▅▇█
+            media-server-02         ◐ paused   ░░░░░░░░░░   0%    3.4G        ▁▁▁▁
+            backup-04               ○ stopped  -                     -        ▁▁▁▁
+            reading 4, every 2 s   p pause · q quit
             """)
     }
 

@@ -1,12 +1,6 @@
 // Commands an updater or a build wrapper runs: their lines as they come, their exit status at the end.
 import Dispatch
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#elseif canImport(Musl)
-import Musl
-#endif
+import Foundation
 
 public struct OutputLine: Hashable, Sendable {
     public var text: String
@@ -36,116 +30,90 @@ public extension Terminal {
     }
 }
 
-/// The processes that run now, so that Ctrl-C can stop them.
+/// What is running now, so that Ctrl-C can stop it.
 enum ChildProcesses {
-    nonisolated(unsafe) private static var running: Set<Int32> = []
-    private static let lock = DispatchSemaphore(value: 1)
-    static func add(_ pid: Int32) { lock.wait(); running.insert(pid); lock.signal() }
-    static func remove(_ pid: Int32) { lock.wait(); running.remove(pid); lock.signal() }
-    static var count: Int { lock.wait(); defer { lock.signal() }; return running.count }
-    /// Each one is the head of a process group of its own: the signal goes to the whole group.
+    nonisolated(unsafe) private static var running: [ObjectIdentifier: Process] = [:]
+    private static let lock = NSLock()
+    static func add(_ process: Process) { lock.lock(); running[ObjectIdentifier(process)] = process; lock.unlock() }
+    static func remove(_ process: Process) { lock.lock(); running[ObjectIdentifier(process)] = nil; lock.unlock() }
+    static var count: Int { lock.lock(); defer { lock.unlock() }; return running.count }
     static func terminateAll() {
-        lock.wait(); let all = running; lock.signal()
-        #if !os(Windows)
-        for pid in all { kill(-pid, SIGTERM) }
-        #endif
+        lock.lock(); let all = Array(running.values); lock.unlock()
+        for process in all where process.isRunning { process.terminate() }
     }
 }
 
-#if canImport(Darwin)
-/// The C `environ`, which Swift cannot name on Apple's systems.
-@_silgen_name("_NSGetEnviron") private func processEnvironment() -> UnsafeMutablePointer<UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?>
-#endif
-
+/// Runs commands with Foundation's `Process`: one implementation for macOS, Linux and Windows.
+/// What it cannot do: the command gets no process group of its own, so stopping it stops the command and not what the command started.
 public struct SystemCommandRunner: CommandRunner {
     public init() {}
 
-    #if os(Windows)
-    // Not written yet: CreateProcessW with pipes for the output, a job object in place of the process group.
-    public func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
-        onLine(OutputLine("Running commands is not written for Windows yet.", isError: true))
-        return 127
-    }
-    #else
-    public func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
-        guard !arguments.isEmpty else { return 127 }
-        var out: [Int32] = [0, 0], err: [Int32] = [0, 0]
-        guard pipe(&out) == 0 else { return 127 }
-        guard pipe(&err) == 0 else { close(out[0]); close(out[1]); return 127 }
-        #if canImport(Darwin)
-        var actions: posix_spawn_file_actions_t? = nil
-        var attributes: posix_spawnattr_t? = nil
-        let environment = processEnvironment().pointee
+    /// The file for a command's name: as given when it is a path, else the first match on PATH.
+    static func executable(_ name: String) -> URL? {
+        #if os(Windows)
+        let separator: Character = ";", endings = ["", ".exe", ".cmd", ".bat"]
         #else
-        var actions = posix_spawn_file_actions_t()
-        var attributes = posix_spawnattr_t()
-        let environment = environ
+        let separator: Character = ":", endings = [""]
         #endif
-        posix_spawn_file_actions_init(&actions)
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&actions, out[1], 1)
-        posix_spawn_file_actions_adddup2(&actions, err[1], 2)
-        for fd in out + err { posix_spawn_file_actions_addclose(&actions, fd) }
-        // A process group of its own: one signal stops the command and what it started.
-        posix_spawnattr_init(&attributes)
-        // And no signal blocked or ignored: a child takes over the mask of the thread that starts it, and the threads of
-        // Dispatch block nearly every signal, so without this the command could not be stopped with SIGTERM.
-        var none = sigset_t(), all = sigset_t()
-        sigemptyset(&none); sigfillset(&all)
-        posix_spawnattr_setsigmask(&attributes, &none)
-        posix_spawnattr_setsigdefault(&attributes, &all)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
-        posix_spawnattr_setpgroup(&attributes, 0)
-        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
-        var pid: pid_t = 0
-        let failed = posix_spawnp(&pid, arguments[0], &actions, &attributes, &argv, environment)
-        for a in argv { free(a) }
-        posix_spawn_file_actions_destroy(&actions)
-        posix_spawnattr_destroy(&attributes)
-        close(out[1]); close(err[1])
-        guard failed == 0 else {
-            close(out[0]); close(err[0])
-            onLine(OutputLine("\(arguments[0]): \(String(cString: strerror(failed)))", isError: true))
+        if name.contains("/") || name.contains("\\") { return URL(fileURLWithPath: name) }
+        for folder in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: separator) {
+            for ending in endings {
+                let path = String(folder) + "/" + name + ending
+                if FileManager.default.isExecutableFile(atPath: path) { return URL(fileURLWithPath: path) }
+            }
+        }
+        return nil
+    }
+
+    public func run(_ arguments: [String], onLine: @escaping (OutputLine) -> Void) async -> Int32 {
+        guard let name = arguments.first, let file = Self.executable(name) else {
+            onLine(OutputLine("\(arguments.first ?? "(nothing)"): command not found", isError: true))
             return 127
         }
-        ChildProcesses.add(pid)
-        let child = pid, outRead = out[0], errRead = err[0]
+        let process = Process(), out = Pipe(), err = Pipe()
+        process.executableURL = file
+        process.arguments = Array(arguments.dropFirst())
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = out
+        process.standardError = err
+        // Started from the main thread: a child takes over the signal mask of the thread that starts it, and the threads
+        // of Dispatch and of Swift's tasks block SIGTERM, which would make the command impossible to stop.
+        let problem: Error? = await MainActor.run { do { try process.run(); return nil } catch { return error } }
+        if let problem {
+            onLine(OutputLine("\(name): \(problem.localizedDescription)", isError: true))
+            return 127
+        }
+        ChildProcesses.add(process)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (done: CheckedContinuation<Int32, Never>) in
-                DispatchQueue.global().async {
-                    var fds = [pollfd(fd: outRead, events: Int16(POLLIN), revents: 0), pollfd(fd: errRead, events: Int16(POLLIN), revents: 0)]
-                    var pending: [[UInt8]] = [[], []], open = [true, true]
-                    var buffer = [UInt8](repeating: 0, count: 8192)
-                    func lines(_ which: Int, final: Bool) -> [OutputLine] {
-                        var found: [OutputLine] = []
-                        while let end = pending[which].firstIndex(of: 10) {
-                            var line = Array(pending[which][..<end])
+                let readers = DispatchGroup()
+                for (handle, isError) in [(out.fileHandleForReading, false), (err.fileHandleForReading, true)] {
+                    DispatchQueue.global().async(group: readers) {
+                        var pending = Data()
+                        func send(_ bytes: Data) {
+                            var line = bytes
                             if line.last == 13 { line.removeLast() }
-                            found.append(OutputLine(String(decoding: line, as: UTF8.self), isError: which == 1))
-                            pending[which].removeSubrange(...end)
+                            let text = String(decoding: line, as: UTF8.self)
+                            DispatchQueue.main.async { onLine(OutputLine(text, isError: isError)) }
                         }
-                        if final, !pending[which].isEmpty { found.append(OutputLine(String(decoding: pending[which], as: UTF8.self), isError: which == 1)); pending[which] = [] }
-                        return found
-                    }
-                    while open[0] || open[1] {
-                        for i in 0..<2 { fds[i].fd = open[i] ? (i == 0 ? outRead : errRead) : -1; fds[i].revents = 0 }
-                        if poll(&fds, 2, -1) < 0 { if errno == EINTR { continue }; break }
-                        var found: [OutputLine] = []
-                        for i in 0..<2 where open[i] && fds[i].revents != 0 {
-                            let n = read(fds[i].fd, &buffer, buffer.count)
-                            if n > 0 { pending[i] += buffer[0..<n]; found += lines(i, final: false) }
-                            else if n == 0 || errno != EINTR { open[i] = false; found += lines(i, final: true) }
+                        while true {
+                            let data = handle.availableData      // waits; empty at the end
+                            if data.isEmpty { break }
+                            pending.append(data)
+                            while let end = pending.firstIndex(of: 10) {
+                                send(pending[pending.startIndex..<end])
+                                pending = Data(pending[pending.index(after: end)...])
+                            }
                         }
-                        if !found.isEmpty { DispatchQueue.main.async { for line in found { onLine(line) } } }
+                        if !pending.isEmpty { send(pending) }
                     }
-                    close(outRead); close(errRead)
-                    var status: Int32 = 0
-                    while waitpid(child, &status, 0) < 0 && errno == EINTR {}
-                    let code = status & 0x7F == 0 ? (status >> 8) & 0xFF : 128 + (status & 0x7F)
-                    DispatchQueue.main.async { ChildProcesses.remove(child); done.resume(returning: code) }
+                }
+                readers.notify(queue: .global()) {
+                    process.waitUntilExit()
+                    let code = process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
+                    DispatchQueue.main.async { ChildProcesses.remove(process); done.resume(returning: code) }
                 }
             }
-        } onCancel: { kill(-child, SIGTERM) }
+        } onCancel: { if process.isRunning { process.terminate() } }
     }
-    #endif
 }

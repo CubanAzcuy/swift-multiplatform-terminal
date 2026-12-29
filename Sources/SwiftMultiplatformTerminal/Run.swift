@@ -102,7 +102,10 @@ final class LiveRunner {
     private func frame() {
         guard done != nil else { return }
         lastFrame = DispatchTime.now().uptimeNanoseconds
-        if let canvas = host.frame() { last = canvas }
+        let canvas = host.frame()
+        // The program can end inside that frame (its work was done): the last frame is drawn by then, and nothing may follow it.
+        guard done != nil else { return }
+        if let canvas { last = canvas }
         let log = host.takeLog()
         renderer.render(last, log: log.map(\.canvas), repaint: repaint)
         repaint = false

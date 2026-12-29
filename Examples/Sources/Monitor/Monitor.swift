@@ -79,16 +79,22 @@ func Monitor(source: @escaping () -> VMSource, every milliseconds: Int = 2000) {
     _ = rememberProbe(every: milliseconds) { await model.send(.refresh) }.latest
     let state = model.state
     Column {
+        // A phone's terminal is about 40 columns wide: there the bar, the memory and the history give way to a number.
+        let narrow = LocalTerminal.current.columns < 60
         Table(state.vms, id: \.name) { vm in
             Field("VM", .fill) { Text(vm.name, maxLines: 1, softWrap: false) }
             Field("STATE") { Status(vm.state, vm.word) }
-            Field("CPU", .fixed(17)) { if vm.state == .off { Text("-", style: .dim) } else { Gauge(vm.cpu) } }
-            Field("MEM", alignment: .end) { Text(vm.memory) }
-            Field("LAST 10", .fixed(10)) { Sparkline(state.history[vm.name] ?? [], width: 10, maximum: 1) }
+            if narrow {
+                Field("CPU", alignment: .end) { Text(vm.state == .off ? "-" : "\(Int((vm.cpu * 100).rounded()))%" + (vm.cpu >= 0.9 ? "!!" : vm.cpu >= 0.7 ? "!" : "")) }
+            } else {
+                Field("CPU", .fixed(17)) { if vm.state == .off { Text("-", style: .dim) } else { Gauge(vm.cpu) } }
+                Field("MEM", alignment: .end) { Text(vm.memory) }
+                Field("LAST 10", .fixed(10)) { Sparkline(state.history[vm.name] ?? [], width: 10, maximum: 1) }
+            }
         }
         Shortcut("p", state.paused ? "resume" : "pause") { Task { @MainActor in await model.send(.togglePause) } }
         Row(spacing: 3) {
-            Text(state.paused ? "paused" : "reading \(state.readings), every \(milliseconds / 1000) s", style: .dim)
+            Text(state.paused ? "paused" : narrow ? "reading \(state.readings)" : "reading \(state.readings), every \(milliseconds / 1000) s", style: .dim)
             KeyHints()
         }
     }

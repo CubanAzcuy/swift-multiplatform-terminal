@@ -1,0 +1,60 @@
+#!/bin/sh
+# Runs a terminal tool that is one Swift file:
+#
+#     terminal-tool updater.swift --yes
+#
+# The file gets a small package of its own in a cache folder, named after the file's full path. It is built there when the
+# file is newer than what was built, and then run with the remaining arguments, in this terminal, with its exit code.
+# TERMINAL_TOOL_RELEASE=1 builds it optimized. `terminal-tool --where file.swift` prints the package's folder.
+set -eu
+
+where=0
+if [ "${1:-}" = "--where" ]; then where=1; shift; fi
+if [ $# -lt 1 ] || [ ! -f "$1" ]; then
+    echo "usage: terminal-tool [--where] file.swift [arguments]" >&2
+    exit 2
+fi
+
+file=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+shift
+library=$(cd "$(dirname "$0")/.." && pwd)
+name=$(basename "$file" .swift | tr -c 'A-Za-z0-9\n' '_')
+key=$(printf '%s' "$file" | cksum | cut -d' ' -f1)
+package="${XDG_CACHE_HOME:-$HOME/.cache}/swift-multiplatform-terminal/$name-$key"
+configuration=debug
+[ -n "${TERMINAL_TOOL_RELEASE:-}" ] && configuration=release
+binary="$package/.build/$configuration/$name"
+
+if [ $where = 1 ]; then echo "$package"; exit 0; fi
+
+if [ ! -x "$binary" ] || [ "$file" -nt "$binary" ] || [ "$0" -nt "$binary" ]; then
+    mkdir -p "$package/Sources/$name"
+    ln -sf "$file" "$package/Sources/$name/main.swift"
+    if [ -n "${SWIFT_MULTIPLATFORM_LOCAL:-}" ]; then
+        runtime=".package(path: \"$SWIFT_MULTIPLATFORM_LOCAL/swift-multiplatform\")"
+    else
+        runtime='.package(url: "https://github.com/CubanAzcuy/swift-multiplatform.git", branch: "main")'
+    fi
+    cat > "$package/Package.swift" <<MANIFEST
+// swift-tools-version:6.0
+// Written by terminal-tool for $file. Changes here are lost.
+import PackageDescription
+let package = Package(
+    name: "$name",
+    platforms: [.macOS(.v14)],
+    dependencies: [.package(name: "swift-multiplatform-terminal", path: "$library"), $runtime],
+    targets: [.executableTarget(name: "$name", dependencies: [
+        .product(name: "SwiftMultiplatformTerminal", package: "swift-multiplatform-terminal"),
+        .product(name: "SwiftMultiplatformRuntime", package: "swift-multiplatform"),
+    ])],
+    swiftLanguageModes: [.v5]
+)
+MANIFEST
+    # Quiet when it works; everything the compiler said when it does not.
+    if ! log=$(swift build --package-path "$package" -c $configuration 2>&1); then
+        printf '%s\n' "$log" | grep -v '^\[' >&2
+        exit 2
+    fi
+    touch "$binary"
+fi
+exec "$binary" "$@"

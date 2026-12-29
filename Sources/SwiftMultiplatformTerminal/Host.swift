@@ -8,13 +8,15 @@ public final class Terminal {
     /// The one that runs now, for `log` outside of composition.
     public internal(set) nonisolated(unsafe) static var current: Terminal?
 
-    /// What the process ends with, for the shell's `$?`.
     /// What the process ends with. Until the tool sets one it is its jobs' result: 1 while one of them has failed, else 0.
     public var exitCode: Int32 {
         get { chosenCode ?? (failedJobs > 0 ? 1 : 0) }
         set { chosenCode = newValue }
     }
     private var chosenCode: Int32?
+    private let columnStore = mutableStateOf(80)
+    /// The terminal's width. Reading it in a composable recomposes when the window is resized: a tool can show less in a narrow one.
+    public internal(set) var columns: Int { get { columnStore.value } set { if columnStore.value != newValue { columnStore.value = newValue } } }
     var failedJobs = 0
     /// False when the output is a pipe or a file: then there are no keys and nothing is redrawn.
     public internal(set) var isInteractive = true
@@ -88,6 +90,7 @@ final class TerminalHost: ViewModelStoreOwner {
 
     init(columns: Int, rows: Int, fullscreen: Bool = false, interactive: Bool = true, virtualClock: (() -> Int64)? = nil, content: @escaping () -> Void) {
         self.columns = max(1, columns); self.rows = max(1, rows); self.fullscreen = fullscreen
+        terminal.columns = self.columns
         terminal.host = self; terminal.isInteractive = interactive
         Terminal.current = terminal
         if let virtualClock {
@@ -107,6 +110,7 @@ final class TerminalHost: ViewModelStoreOwner {
 
     func resize(columns: Int, rows: Int) {
         self.columns = max(1, columns); self.rows = max(1, rows); dirty = true
+        terminal.columns = self.columns
         onWake?()
     }
 
