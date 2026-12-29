@@ -32,6 +32,18 @@ public final class TerminalTest {
 
     /// The live area as text, without the spaces at the ends of its rows.
     public var frame: String { pump(); return last.text }
+    /// The frame with every cell in inverse video in brackets, to see a cursor or the focus: `bla[d]e`, `blade[ ]`.
+    public var frameShowingInverse: String {
+        pump()
+        return (0..<last.height).map { row in
+            var line = (0..<last.width).map { column in
+                let cell = last[column, row]
+                return cell.style.contains(.inverse) && !cell.text.isEmpty ? "[" + cell.text + "]" : cell.text
+            }.joined()
+            while line.hasSuffix(" ") { line.removeLast() }
+            return line
+        }.joined(separator: "\n")
+    }
     /// What has settled so far, as it was drawn: the scrollback above the live area.
     public var scrollback: String { pump(); return settled.map(\.canvas.text).joined(separator: "\n") }
     /// What the program prints without a terminal: every settled node as a plain line, then what is on screen.

@@ -109,13 +109,18 @@ final class Node {
             switch e {
             case let .background(color): canvas.fill(area, background: color)
             case let .padding(l, t, _, _): x += l; y += t
-            case let .border(style, color):
+            case let .border(style, color, title):
                 let c = style.characters
                 if area.width >= 2 && area.height >= 2 {
                     for column in (area.x + 1)..<(area.right - 1) { canvas.write(c[4], column, area.y, foreground: color); canvas.write(c[4], column, area.bottom - 1, foreground: color) }
                     for row in (area.y + 1)..<(area.bottom - 1) { canvas.write(c[5], area.x, row, foreground: color); canvas.write(c[5], area.right - 1, row, foreground: color) }
                     canvas.write(c[0], area.x, area.y, foreground: color); canvas.write(c[1], area.right - 1, area.y, foreground: color)
                     canvas.write(c[2], area.x, area.bottom - 1, foreground: color); canvas.write(c[3], area.right - 1, area.bottom - 1, foreground: color)
+                    // The title sits in the top line, cut when the box is narrower than it.
+                    if let title, !title.isEmpty, area.width >= 7 {
+                        let text = wrapText(title, width: area.width - 6, maxLines: 1, softWrap: false).first ?? ""
+                        canvas.write(" " + text + " ", area.x + 2, area.y, foreground: color, style: .bold)
+                    }
                 }
                 x += 1; y += 1
             default: break

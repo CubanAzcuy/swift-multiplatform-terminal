@@ -19,14 +19,14 @@ public struct Modifier {
         case fill(width: Bool, height: Bool)
         case weight(Int)
         case background(Color)
-        case border(BorderStyle, Color?)
+        case border(BorderStyle, Color?, title: String?)
         case focusable(highlight: Bool)
         case clickable(() -> Void)
         case key((KeyEvent) -> Bool)
         case focusChanged((Bool) -> Void)
         case meaning(Meaning)
         case settled(Bool)
-        case shortcut(key: Character, label: String, enabled: Bool, action: () -> Void)
+        case shortcut(key: Key, label: String, enabled: Bool, action: () -> Void)
         case field(title: String, width: FieldWidth, alignment: Alignment)
     }
     var elements: [Element] = []
@@ -61,7 +61,8 @@ public struct Modifier {
     /// Once true, the node is printed one last time above the live area and leaves it: it has become scrollback.
     public func settled(_ done: Bool = true) -> Modifier { adding(.settled(done)) }
     /// A line of box-drawing characters, one cell on every side.
-    public func border(_ style: BorderStyle = .single, color: Color? = nil) -> Modifier { adding(.border(style, color)) }
+    /// `title` is written into the top line: `╭─ Results ───╮`.
+    public func border(_ style: BorderStyle = .single, color: Color? = nil, title: String? = nil) -> Modifier { adding(.border(style, color, title: title)) }
     /// Tab stops here, and keys come here first. With `highlight` it is shown in inverse video while it has the focus.
     public func focusable(highlight: Bool = true) -> Modifier { adding(.focusable(highlight: highlight)) }
     /// Focusable, and Enter or Space call `onClick`.
@@ -82,7 +83,7 @@ public struct Modifier {
     public static func fillMaxSize() -> Modifier { empty.fillMaxSize() }
     public static func weight(_ share: Int) -> Modifier { empty.weight(share) }
     public static func background(_ color: Color) -> Modifier { empty.background(color) }
-    public static func border(_ style: BorderStyle = .single, color: Color? = nil) -> Modifier { empty.border(style, color: color) }
+    public static func border(_ style: BorderStyle = .single, color: Color? = nil, title: String? = nil) -> Modifier { empty.border(style, color: color, title: title) }
     public static func focusable(highlight: Bool = true) -> Modifier { empty.focusable(highlight: highlight) }
     public static func clickable(_ onClick: @escaping () -> Void) -> Modifier { empty.clickable(onClick) }
     public static func onKeyEvent(_ handler: @escaping (KeyEvent) -> Bool) -> Modifier { empty.onKeyEvent(handler) }
@@ -95,7 +96,7 @@ public struct Modifier {
     var meaning: Meaning? { for case let .meaning(m) in elements { return m }; return nil }
     var settles: Bool { for case let .settled(done) in elements where done { return true }; return false }
     var field: (title: String, width: FieldWidth, alignment: Alignment)? { for case let .field(t, w, a) in elements { return (t, w, a) }; return nil }
-    var shortcut: (key: Character, label: String, enabled: Bool, action: () -> Void)? { for case let .shortcut(k, l, e, a) in elements { return (k, l, e, a) }; return nil }
+    var shortcut: (key: Key, label: String, enabled: Bool, action: () -> Void)? { for case let .shortcut(k, l, e, a) in elements { return (k, l, e, a) }; return nil }
     var weight: Int? { for case let .weight(w) in elements { return w }; return nil }
     var isFocusTarget: Bool { elements.contains { if case .focusable = $0 { true } else if case .clickable = $0 { true } else { false } } }
     var highlightsFocus: Bool {

@@ -1,0 +1,190 @@
+import XCTest
+import SwiftMultiplatformRuntime
+@testable import SwiftMultiplatformTerminal
+
+@MainActor
+final class InputTests: XCTestCase {
+    /// A field whose text the test keeps, as a caller does.
+    private func field(_ start: String = "", columns: Int = 20, submitted: @escaping (String) -> Void = { _ in },
+                       preview: ((KeyEvent) -> Bool)? = nil) -> (TerminalTest, MutableState<String>) {
+        let text = mutableStateOf(start)
+        let t = TerminalTest(columns: columns, rows: 4) {
+            TextField(text.value, onValueChange: { text.value = $0 }, placeholder: "type", onPreviewKey: preview, onSubmit: { submitted(text.value) })
+        }
+        return (t, text)
+    }
+
+    func testTypingAndTheCursor() {
+        var sent: [String] = []
+        let (t, text) = field { sent.append($0) }
+        XCTAssertEqual(t.frameShowingInverse, "[ ]type")
+        t.type("blade")
+        XCTAssertEqual(text.value, "blade")
+        XCTAssertEqual(t.frameShowingInverse, "blade[ ]")
+        t.press(.left, .left)
+        XCTAssertEqual(t.frameShowingInverse, "bla[d]e")
+        t.type("X")
+        XCTAssertEqual(t.frameShowingInverse, "blaX[d]e")
+        t.press(.backspace)
+        XCTAssertEqual(t.frameShowingInverse, "bla[d]e")
+        t.press(.delete)
+        XCTAssertEqual(t.frameShowingInverse, "bla[e]")
+        t.press(.home)
+        XCTAssertEqual(t.frameShowingInverse, "[b]lae")
+        t.press(.backspace)       // nothing before the start
+        XCTAssertEqual(text.value, "blae")
+        t.press(.end, .delete)    // nothing after the end
+        XCTAssertEqual(t.frameShowingInverse, "blae[ ]")
+        t.press(.enter)
+        XCTAssertEqual(sent, ["blae"])
+        XCTAssertNil(t.exitCode, "Enter and letters stay in the field")
+    }
+
+    func testTextSetFromOutsideHasTheCursorAtItsEnd() {
+        let (t, text) = field("abc")
+        XCTAssertEqual(t.frameShowingInverse, "abc[ ]")
+        t.press(.home)
+        text.value = "Blade Runner"
+        XCTAssertEqual(t.frameShowingInverse, "Blade Runner[ ]")
+        text.value = ""
+        XCTAssertEqual(t.frameShowingInverse, "[ ]type")
+    }
+
+    func testLongTextMovesSideways() {
+        let (t, _) = field(columns: 8)
+        t.type("abcdefghijkl")
+        XCTAssertEqual(t.frameShowingInverse, "fghijkl[ ]")
+        t.press(.home)
+        XCTAssertEqual(t.frameShowingInverse, "[a]bcdefgh")
+        for _ in 0..<9 { t.press(.right) }
+        XCTAssertEqual(t.frameShowingInverse, "cdefghi[j]")
+    }
+
+    func testWideCharacters() {
+        let (t, text) = field(columns: 10)
+        t.type("日本語ab")
+        XCTAssertEqual(t.frameShowingInverse, "日本語ab[ ]")
+        t.press(.left, .left, .left)
+        XCTAssertEqual(t.frameShowingInverse, "日本[語]ab")
+        t.press(.backspace)
+        XCTAssertEqual(text.value, "日語ab")
+        XCTAssertEqual(t.frameShowingInverse, "日[語]ab")
+        t.type("映画の名前")       // ten more cells than the field has: it moves sideways and never shows half a character
+        XCTAssertEqual(text.value, "日映画の名前語ab")
+        XCTAssertTrue(textWidth(t.frame) <= 10, t.frame)
+        XCTAssertTrue(t.frameShowingInverse.contains("[語]"), t.frameShowingInverse)
+    }
+
+    func testPreviewTakesKeysAndShortcutsStillWork() {
+        var arrows: [Key] = [], starred = 0
+        let text = mutableStateOf("")
+        let t = TerminalTest(columns: 40, rows: 4) {
+            Column {
+                TextField(text.value, onValueChange: { text.value = $0 }, onPreviewKey: { event in
+                    guard [.up, .down, .home].contains(event.key) else { return false }
+                    arrows.append(event.key); return true
+                })
+                Shortcut(.control("f"), "favourite") { starred += 1 }
+                Shortcut("r", "retry") { XCTFail("a letter belongs to the field") }
+                KeyHints()
+            }
+        }
+        t.type("rr")
+        t.press(.up, .down, .home, .end, .control("f"))
+        XCTAssertEqual(text.value, "rr")
+        XCTAssertEqual(arrows, [.up, .down, .home])
+        XCTAssertEqual(starred, 1)
+        XCTAssertEqual(t.frame, "rr\n^F favourite · r retry · esc quit")
+    }
+
+    func testListSelectionAndScrolling() {
+        let names = (1...12).map { "movie \($0)" }
+        let list = ListState()
+        let t = TerminalTest(columns: 16, rows: 5, fullscreen: true) {
+            SelectableList(names, id: \.self, state: list, modifier: Modifier.fillMaxSize().onKeyEvent { list.handle($0.key, count: names.count) }.focusable(highlight: false)) { name, isSelected in
+                Text(name, style: isSelected ? .bold : [], maxLines: 1)
+            }
+        }
+        XCTAssertEqual(t.frame, "❯ movie 1\n  movie 2\n  movie 3\n  movie 4\n  movie 5      ▼")
+        t.press(.down, .down)
+        XCTAssertEqual(list.selected, 2)
+        XCTAssertEqual(t.frame, "  movie 1\n  movie 2\n❯ movie 3\n  movie 4\n  movie 5      ▼")
+        t.press(.down, .down, .down)      // past the last row shown: the list follows
+        XCTAssertEqual(t.frame, "  movie 2      ▲\n  movie 3\n  movie 4\n  movie 5\n❯ movie 6      ▼")
+        t.press(.pageDown)
+        XCTAssertEqual(t.frame, "  movie 7      ▲\n  movie 8\n  movie 9\n  movie 10\n❯ movie 11     ▼")
+        t.press(.end)
+        XCTAssertEqual(t.frame, "  movie 8      ▲\n  movie 9\n  movie 10\n  movie 11\n❯ movie 12")
+        t.press(.up)
+        XCTAssertEqual(t.frame, "  movie 8      ▲\n  movie 9\n  movie 10\n❯ movie 11\n  movie 12")
+        t.press(.home)
+        XCTAssertEqual(t.frame, "❯ movie 1\n  movie 2\n  movie 3\n  movie 4\n  movie 5      ▼")
+        t.press(.up)
+        XCTAssertEqual(list.selected, 0)
+        // A taller terminal shows more rows at once.
+        t.resize(columns: 16, rows: 8)
+        XCTAssertEqual(t.frame.split(separator: "\n").count, 8)
+        XCTAssertTrue(t.frame.hasSuffix("  movie 8      ▼"), t.frame)
+    }
+
+    func testOnlyVisibleRowsAreComposed() {
+        var composed = 0
+        let list = ListState()
+        let t = TerminalTest(columns: 20, rows: 6, fullscreen: true) {
+            SelectableList(Array(0..<10_000), id: \.self, state: list, modifier: .fillMaxSize()) { number, _ in
+                composed += 1
+                Text("row \(number)")
+            }
+        }
+        _ = t.frame
+        XCTAssertLessThanOrEqual(composed, 12, "one pass before the height is known, one after")
+        list.selected = 9_999
+        XCTAssertTrue(t.frame.hasSuffix("❯ row 9999"), t.frame)
+    }
+
+    func testAShortListAndAnEmptyOne() {
+        let list = ListState()
+        let items = mutableStateOf(["a", "b"])
+        let t = TerminalTest(columns: 12, rows: 6, fullscreen: true) {
+            SelectableList(items.value, id: \.self, state: list, modifier: .fillMaxSize()) { name, _ in Text(name) }
+        }
+        XCTAssertEqual(t.frame.trimmingCharacters(in: .newlines), "❯ a\n  b")
+        list.selected = 1
+        items.value = ["a"]             // the selected row is gone: the last one is selected
+        XCTAssertEqual(t.frame.trimmingCharacters(in: .newlines), "❯ a")
+        items.value = []
+        XCTAssertEqual(t.frame.trimmingCharacters(in: .whitespacesAndNewlines), "")
+    }
+
+    func testPanelsSplitTheScreenAndFollowItsSize() {
+        let t = TerminalTest(columns: 40, rows: 8, fullscreen: true) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1).fillMaxWidth()) {
+                    Panel("Results", modifier: Modifier.weight(1).fillMaxHeight()) { Text("left") }
+                    Panel("Details of a movie", modifier: Modifier.weight(2).fillMaxHeight()) { Text("right") }
+                }
+                Panel("Search", modifier: Modifier.fillMaxWidth()) { Text("bar") }
+            }
+        }
+        XCTAssertEqual(t.frame, """
+            ╭─ Results ─╮╭─ Details of a movie ────╮
+            │left       ││right                    │
+            │           ││                         │
+            │           ││                         │
+            ╰───────────╯╰─────────────────────────╯
+            ╭─ Search ─────────────────────────────╮
+            │bar                                   │
+            ╰──────────────────────────────────────╯
+            """)
+        // A smaller terminal: the same split, and a title that does not fit is cut.
+        t.resize(columns: 24, rows: 6)
+        XCTAssertEqual(t.frame, """
+            ╭─ R… ─╮╭─ Details o… ─╮
+            │left  ││right         │
+            ╰──────╯╰──────────────╯
+            ╭─ Search ─────────────╮
+            │bar                   │
+            ╰──────────────────────╯
+            """)
+    }
+}

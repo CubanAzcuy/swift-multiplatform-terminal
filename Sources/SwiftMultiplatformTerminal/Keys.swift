@@ -91,3 +91,27 @@ struct KeyParser {
         return out
     }
 }
+
+public extension Key {
+    /// How a footer names the key: `r`, `^F`, `tab`.
+    var hint: String {
+        switch self {
+        case let .character(c): c == " " ? "space" : String(c)
+        case let .control(c): "^" + String(c).uppercased()
+        case .up: "↑"
+        case .down: "↓"
+        case .left: "←"
+        case .right: "→"
+        case .tab: "tab"
+        case .backTab: "shift-tab"
+        case .enter: "enter"
+        case .escape: "esc"
+        case .backspace: "backspace"
+        case .delete: "del"
+        case .home: "home"
+        case .end: "end"
+        case .pageUp: "pgup"
+        case .pageDown: "pgdn"
+        }
+    }
+}

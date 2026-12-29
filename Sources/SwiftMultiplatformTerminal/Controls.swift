@@ -198,6 +198,10 @@ public func Confirm(_ question: String, defaultAnswer: Bool = true, answeredBy: 
 /// A key that does something while this is on screen and `enabled`. The focused node and its parents get keys first,
 /// so typing into a prompt never sets one off.
 public func Shortcut(_ key: Character, _ label: String, enabled: Bool = true, action: @escaping () -> Void) {
+    Shortcut(Key.character(key), label, enabled: enabled, action: action)
+}
+/// The same for a key that is not a letter: `Shortcut(.control("f"), "favourite") { }`. Such a key also works while a text field has the focus.
+public func Shortcut(_ key: Key, _ label: String, enabled: Bool = true, action: @escaping () -> Void) {
     Box(Modifier().adding(.shortcut(key: key, label: label, enabled: enabled, action: action)))
 }
 

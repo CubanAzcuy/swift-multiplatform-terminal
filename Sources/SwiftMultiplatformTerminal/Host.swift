@@ -15,6 +15,9 @@ public final class Terminal {
     }
     private var chosenCode: Int32?
     private let columnStore = mutableStateOf(80)
+    private let rowStore = mutableStateOf(24)
+    /// The terminal's height, as state like `columns`.
+    public internal(set) var rows: Int { get { rowStore.value } set { if rowStore.value != newValue { rowStore.value = newValue } } }
     /// The terminal's width. Reading it in a composable recomposes when the window is resized: a tool can show less in a narrow one.
     public internal(set) var columns: Int { get { columnStore.value } set { if columnStore.value != newValue { columnStore.value = newValue } } }
     var failedJobs = 0
@@ -90,7 +93,7 @@ final class TerminalHost: ViewModelStoreOwner {
 
     init(columns: Int, rows: Int, fullscreen: Bool = false, interactive: Bool = true, virtualClock: (() -> Int64)? = nil, content: @escaping () -> Void) {
         self.columns = max(1, columns); self.rows = max(1, rows); self.fullscreen = fullscreen
-        terminal.columns = self.columns
+        terminal.columns = self.columns; terminal.rows = self.rows
         terminal.host = self; terminal.isInteractive = interactive
         Terminal.current = terminal
         if let virtualClock {
@@ -110,7 +113,7 @@ final class TerminalHost: ViewModelStoreOwner {
 
     func resize(columns: Int, rows: Int) {
         self.columns = max(1, columns); self.rows = max(1, rows); dirty = true
-        terminal.columns = self.columns
+        terminal.columns = self.columns; terminal.rows = self.rows
         onWake?()
     }
 
@@ -163,8 +166,8 @@ final class TerminalHost: ViewModelStoreOwner {
     // MARK: Keys and focus
 
     /// The shortcuts declared on screen, in the order they were written.
-    var shortcuts: [(key: Character, label: String, enabled: Bool, action: () -> Void)] {
-        var found: [(key: Character, label: String, enabled: Bool, action: () -> Void)] = []
+    var shortcuts: [(key: Key, label: String, enabled: Bool, action: () -> Void)] {
+        var found: [(key: Key, label: String, enabled: Bool, action: () -> Void)] = []
         func walk(_ n: Node) { if n.printed { return }; if let s = n.modifier.shortcut { found.append(s) }; for c in n.children { walk(c) } }
         walk(root)
         return found
@@ -172,7 +175,7 @@ final class TerminalHost: ViewModelStoreOwner {
     /// What the footer says: every shortcut that can be used now, then the keys that end the program.
     var keyHints: String {
         guard terminal.isInteractive else { return "" }      // nobody to press them
-        var parts = shortcuts.filter(\.enabled).map { "\($0.key) \($0.label)" }
+        var parts = shortcuts.filter(\.enabled).map { "\($0.key.hint) \($0.label)" }
         for case let .character(c) in quitKeys.sorted(by: { "\($0)" < "\($1)" }) { parts.append("\(c) quit") }
         if !parts.isEmpty, !parts.contains(where: { $0.hasSuffix(" quit") }) { parts.append("esc quit") }
         return parts.joined(separator: " · ")
@@ -241,7 +244,7 @@ final class TerminalHost: ViewModelStoreOwner {
                 if case let .clickable(action) = element, key == .enter || key == .character(" ") { action(); used = true; break search }
             }
         }
-        if !used, case let .character(typed) = key, let hit = shortcuts.first(where: { $0.key == typed && $0.enabled }) { hit.action(); used = true }
+        if !used, let hit = shortcuts.first(where: { $0.key == key && $0.enabled }) { hit.action(); used = true }
         if !used {
             switch key {
             case .tab, .backTab, .up, .down, .left, .right: _ = moveFocus(key)
