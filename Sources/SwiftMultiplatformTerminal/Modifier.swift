@@ -26,6 +26,7 @@ public struct Modifier {
         case focusChanged((Bool) -> Void)
         case meaning(Meaning)
         case settled(Bool)
+        case shortcut(key: Character, label: String, enabled: Bool, action: () -> Void)
         case field(title: String, width: FieldWidth, alignment: Alignment)
     }
     var elements: [Element] = []
@@ -94,6 +95,7 @@ public struct Modifier {
     var meaning: Meaning? { for case let .meaning(m) in elements { return m }; return nil }
     var settles: Bool { for case let .settled(done) in elements where done { return true }; return false }
     var field: (title: String, width: FieldWidth, alignment: Alignment)? { for case let .field(t, w, a) in elements { return (t, w, a) }; return nil }
+    var shortcut: (key: Character, label: String, enabled: Bool, action: () -> Void)? { for case let .shortcut(k, l, e, a) in elements { return (k, l, e, a) }; return nil }
     var weight: Int? { for case let .weight(w) in elements { return w }; return nil }
     var isFocusTarget: Bool { elements.contains { if case .focusable = $0 { true } else if case .clickable = $0 { true } else { false } } }
     var highlightsFocus: Bool {

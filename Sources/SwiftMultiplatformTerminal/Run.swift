@@ -29,12 +29,14 @@ public enum TerminalMode: Sendable {
 /// and leaves nothing behind. Call it from `main.swift`: `runTerminal { App() }`.
 public func runTerminal(fullscreen: Bool = false, mode: TerminalMode = .automatic, quitOn: Character? = nil, _ content: @escaping () -> Void) -> Never {
     Task { @MainActor in exit(await terminalApp(fullscreen: fullscreen, mode: mode, quitOn: quitOn, content)) }
-    dispatchMain()
+    // Not dispatchMain(): that hands the main queue to another thread, and the runtime delivers state changes on the main thread only.
+    runMainQueueForever()
 }
 
-/// The same for a program that has an `async` main of its own. Returns the exit code.
+/// Runs until the end and returns the exit code. The main queue must be served by the main thread while it runs.
 @MainActor
-public func terminalApp(fullscreen: Bool = false, mode: TerminalMode = .automatic, quitOn: Character? = nil, _ content: @escaping () -> Void) async -> Int32 {
+func terminalApp(fullscreen: Bool = false, mode: TerminalMode = .automatic, quitOn: Character? = nil, _ content: @escaping () -> Void) async -> Int32 {
+    let mode = ToolFlags.events ? TerminalMode.events : ToolFlags.plain ? .plain : mode
     let live = mode == .terminal || (mode == .automatic && standardOutputIsTerminal())
     if live, let session = openTerminalSession() {
         return await withCheckedContinuation { LiveRunner(session, fullscreen: fullscreen, quitOn: quitOn, content: content, done: $0).start() }
@@ -54,9 +56,10 @@ final class LiveRunner {
     init(_ session: TerminalSession, fullscreen: Bool, quitOn: Character?, content: @escaping () -> Void, done: CheckedContinuation<Int32, Never>) {
         self.session = session; self.done = done
         let size = session.size
-        renderer = Renderer(depth: .detect(environmentValue), fullscreen: fullscreen) { [session] in session.write($0) }
+        renderer = Renderer(depth: ToolFlags.noColor ? .none : .detect(environmentValue), fullscreen: fullscreen) { [session] in session.write($0) }
         host = TerminalHost(columns: size.columns, rows: size.rows, fullscreen: fullscreen, content: content)
         if let quitOn { host.quitKeys = [.character(quitOn)] }
+        host.terminal.emitsToStandardOutput = !standardOutputIsTerminal()
     }
 
     func start() {
@@ -131,6 +134,7 @@ final class PlainRunner {
         self.done = done; self.events = events
         let columns = environmentValue("COLUMNS").flatMap { Int($0) } ?? 80
         host = TerminalHost(columns: columns, rows: unbounded, interactive: false, content: content)
+        host.terminal.emitsToStandardOutput = true
     }
 
     func start() {

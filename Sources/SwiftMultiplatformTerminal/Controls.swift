@@ -162,24 +162,45 @@ public func Status(_ kind: StatusKind, _ label: String) {
 
 // MARK: - Questions
 
-/// A yes or no question. `y`, `n`, or Enter for the default. Without a terminal it answers with the default at once.
+/// A yes or no question. `y`, `n`, or Enter for the default.
+/// `answeredBy` is the parameter that answers it (`--yes`): when true nothing is asked. Without a terminal and without it, the tool
+/// ends with code 2 and names `flag` if one is given, and otherwise takes the default. It never waits for a key that cannot come.
 @Composable
-public func Confirm(_ question: String, defaultAnswer: Bool = true, onAnswer: @escaping (Bool) -> Void) {
+public func Confirm(_ question: String, defaultAnswer: Bool = true, answeredBy: Bool = false, flag: String? = nil, onAnswer: @escaping (Bool) -> Void) {
     let terminal = LocalTerminal.current
-    LaunchedEffect(0) { _ in if !terminal.isInteractive { onAnswer(defaultAnswer) } }
-    Row(Modifier.focusable(highlight: false).onKeyEvent { event in
-        switch event.key {
-        case .character("y"), .character("Y"): onAnswer(true)
-        case .character("n"), .character("N"): onAnswer(false)
-        case .enter: onAnswer(defaultAnswer)
-        default: return false
+    LaunchedEffect(0) { _ in
+        if answeredBy { onAnswer(true) }
+        else if !terminal.isInteractive {
+            if let flag { terminal.log("No terminal to ask \"\(question)\": pass \(flag) to answer yes."); terminal.finish(code: 2) } else { onAnswer(defaultAnswer) }
         }
-        return true
-    }, spacing: 1) {
-        Text("?", color: .cyan, style: .bold)
-        Text(question)
-        Text(defaultAnswer ? "[Y/n]" : "[y/N]", style: .dim)
     }
+    if !answeredBy {
+        Row(Modifier.focusable(highlight: false).onKeyEvent { event in
+            switch event.key {
+            case .character("y"), .character("Y"): onAnswer(true)
+            case .character("n"), .character("N"): onAnswer(false)
+            case .enter: onAnswer(defaultAnswer)
+            default: return false
+            }
+            return true
+        }, spacing: 1) {
+            Text("?", color: .cyan, style: .bold)
+            Text(question)
+            Text(defaultAnswer ? "[Y/n]" : "[y/N]", style: .dim)
+        }
+    }
+}
+
+/// A key that does something while this is on screen and `enabled`. The focused node and its parents get keys first,
+/// so typing into a prompt never sets one off.
+public func Shortcut(_ key: Character, _ label: String, enabled: Bool = true, action: @escaping () -> Void) {
+    Box(Modifier().adding(.shortcut(key: key, label: label, enabled: enabled, action: action)))
+}
+
+/// The footer, written from the shortcuts that are declared: `r retry · q quit`.
+public func KeyHints() {
+    func hints() -> String { Terminal.current?.host?.keyHints ?? "" }
+    Draw(size: { most, _ in (min(most, textWidth(hints())), 1) }) { scope in scope.write(hints(), style: .dim) }
 }
 
 /// One of a short list: arrows move, Enter chooses. Without a terminal it chooses `initial` at once.

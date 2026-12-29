@@ -22,6 +22,18 @@ public final class Terminal {
     }
     /// One permanent line above the live area: printed once, then it scrolls away with the rest of the terminal.
     public func log(_ text: String, color: Color? = nil, style: TextStyle = []) { host?.log(text, color, style) }
+    /// Ends with code 1, after an optional last permanent line.
+    public func fail(_ message: String? = nil) {
+        if let message { log(message, color: .red) }
+        exit(1)
+    }
+    /// Ends with a code of the tool's own.
+    public func finish(code: Int32) { exit(code) }
+    /// The tool's result, on standard output: what `x=$(tool)` receives. When standard output is the terminal itself it becomes a permanent line.
+    public func emit(_ text: String) {
+        if emitsToStandardOutput { writeStandardOutput(text + "\n") } else { log(text) }
+    }
+    var emitsToStandardOutput = false
     /// Milliseconds since the start. A test moves this clock by hand.
     public var milliseconds: Int { Int((host?.now() ?? 0) / 1_000_000) }
     /// Without a terminal: prints what is on screen now as plain text. With one it does nothing.
@@ -38,11 +50,16 @@ public final class Terminal {
 
 public let LocalTerminal = staticCompositionLocalOf { Terminal.current ?? Terminal() }
 
+/// The tool's result on standard output, from anywhere on the main thread.
+public func emit(_ text: String) { Terminal.current?.emit(text) }
+
 /// A permanent line, from anywhere on the main thread.
 public func log(_ text: String, color: Color? = nil, style: TextStyle = []) { Terminal.current?.log(text, color: color, style: style) }
 
-final class TerminalHost {
+final class TerminalHost: ViewModelStoreOwner {
     let terminal = Terminal()
+    /// `viewModel { }` anywhere in the content keeps its model here, until the program ends.
+    let viewModelStore = ViewModelStore()
     let root = Node(BoxLayout())
     let recomposer = Recomposer()
     private var composition: Composition!
@@ -78,7 +95,7 @@ final class TerminalHost {
         recomposer.onFrameRequested = { [weak self] in self?.onWake?() }
         composition = Composition(rootNode: root, applier: NodeApplier(root: root), recomposer: recomposer)
         let terminal = terminal
-        composition.setContent { CompositionLocalProvider(LocalTerminal.provides(terminal), content: content) }
+        composition.setContent { CompositionLocalProvider(LocalTerminal.provides(terminal), LocalViewModelStoreOwner.provides(self), content: content) }
     }
 
     func resize(columns: Int, rows: Int) {
@@ -134,10 +151,23 @@ final class TerminalHost {
 
     // MARK: Keys and focus
 
+    /// The shortcuts declared on screen, in the order they were written.
+    var shortcuts: [(key: Character, label: String, enabled: Bool, action: () -> Void)] {
+        var found: [(key: Character, label: String, enabled: Bool, action: () -> Void)] = []
+        func walk(_ n: Node) { if n.printed { return }; if let s = n.modifier.shortcut { found.append(s) }; for c in n.children { walk(c) } }
+        walk(root)
+        return found
+    }
+    /// What the footer says: every shortcut that can be used now, then the keys that end the program.
+    var keyHints: String {
+        var parts = shortcuts.filter(\.enabled).map { "\($0.key) \($0.label)" }
+        for case let .character(c) in quitKeys.sorted(by: { "\($0)" < "\($1)" }) { parts.append("\(c) quit") }
+        return parts.joined(separator: " · ")
+    }
     private var targets: [Node] { var list: [Node] = []; root.focusTargets(into: &list); return list }
     private var hasKeyTargets: Bool {
         if !quitKeys.isEmpty { return true }
-        func any(_ n: Node) -> Bool { !n.printed && (n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.children.contains(where: any)) }
+        func any(_ n: Node) -> Bool { !n.printed && (n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.modifier.shortcut != nil || n.children.contains(where: any)) }
         return any(root)
     }
     private func focus(_ node: Node?) {
@@ -198,6 +228,7 @@ final class TerminalHost {
                 if case let .clickable(action) = element, key == .enter || key == .character(" ") { action(); used = true; break search }
             }
         }
+        if !used, case let .character(typed) = key, let hit = shortcuts.first(where: { $0.key == typed && $0.enabled }) { hit.action(); used = true }
         if !used {
             switch key {
             case .tab, .backTab, .up, .down, .left, .right: _ = moveFocus(key)
@@ -232,5 +263,5 @@ final class TerminalHost {
             if idleFrames >= 2 { end() } else { onWake?() }
         } else { idleFrames = 0 }
     }
-    func dispose() { composition.dispose(); recomposer.cancel(); if Terminal.current === terminal { Terminal.current = nil } }
+    func dispose() { viewModelStore.clear(); composition.dispose(); recomposer.cancel(); if Terminal.current === terminal { Terminal.current = nil } }
 }

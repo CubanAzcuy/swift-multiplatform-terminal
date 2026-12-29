@@ -21,19 +21,31 @@ public final class Job {
     private let lineStore = mutableStateOf([OutputLine]())
     /// The lines kept; older ones are dropped.
     public var keptLines = 500
-    init(_ arguments: [String]) { self.arguments = arguments }
+    private let terminal: Terminal
+    private let attemptStore = mutableStateOf(0)
+    /// How often it was started again.
+    public var attempt: Int { attemptStore.value }
+    init(_ arguments: [String], _ terminal: Terminal) { self.arguments = arguments; self.terminal = terminal; terminal.beginWork() }
 
     public private(set) var state: JobState { get { stateStore.value } set { stateStore.value = newValue } }
     public var lines: [OutputLine] { lineStore.value }
     public var isFinished: Bool { state.isFinished }
 
     /// It will not run: the program need not wait for it.
-    public func skip(_ terminal: Terminal) {
+    public func skip() {
         guard state == .waiting else { return }
         state = .skipped
         terminal.endWork()
     }
-    func run(_ terminal: Terminal) async {
+    /// Once more, after it failed or was skipped.
+    public func restart() {
+        guard isFinished else { return }
+        terminal.beginWork()
+        lineStore.value = []
+        state = .waiting
+        attemptStore.value += 1
+    }
+    func run() async {
         guard state == .waiting else { return }
         let began = terminal.milliseconds
         state = .running(since: began)
@@ -55,12 +67,12 @@ public final class Job {
 /// The program stays alive while a job waits or runs.
 public func rememberJob(_ arguments: String..., after: Job? = nil, when: Bool = true, file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) -> Job {
     let terminal = LocalTerminal.current
-    let job = remember(file: file, line: line, column: column) { () -> Job in terminal.beginWork(); return Job(arguments) }
+    let job = remember(file: file, line: line, column: column) { Job(arguments, terminal) }
     let before = after?.state
     let ready = when && (before == nil || before!.isFinished)
-    LaunchedEffect(ready, file: file, line: line, column: column) { _ in
+    LaunchedEffect(ready, job.attempt, file: file, line: line, column: column) { _ in
         guard ready else { return }
-        if let before, !before.succeeded { job.skip(terminal) } else { await job.run(terminal) }
+        if let before, !before.succeeded { job.skip() } else { await job.run() }
     }
     return job
 }

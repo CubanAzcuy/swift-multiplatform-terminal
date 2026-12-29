@@ -8,6 +8,8 @@ import ucrt
 func standardOutputIsTerminal() -> Bool { _isatty(_fileno(stdout)) != 0 }
 func environmentValue(_ name: String) -> String? { getenv(name).map { String(cString: $0) } }
 func writeStandardOutput(_ text: String) { fputs(text, stdout); fflush(stdout) }
+func writeStandardError(_ text: String) { fputs(text, stderr) }
+func terminate(_ code: Int32) -> Never { exit(code) }
 
 /// Ctrl-C reaches the program as a key while the console is raw; outside of that, Windows ends the process itself.
 func watchSignals(_ signals: [Int32], _ handler: @escaping (Int32) -> Void) {}
@@ -91,4 +93,14 @@ final class WindowsSession: TerminalSession {
 private extension String { var wide: [WCHAR] { Array(utf16) + [0] } }
 
 func openTerminalSession() -> TerminalSession? { WindowsSession() }
+
+/// libdispatch's handle for the main queue, and its own way to run what waits there.
+@_silgen_name("_dispatch_get_main_queue_handle_4CF") private func mainQueueHandle() -> HANDLE?
+@_silgen_name("_dispatch_main_queue_callback_4CF") private func drainMainQueue(_ message: UnsafeMutableRawPointer?)
+func runMainQueueForever() -> Never {
+    let handle = mainQueueHandle()
+    while true {
+        if WaitForSingleObject(handle, INFINITE) == WAIT_OBJECT_0 { drainMainQueue(nil) }
+    }
+}
 #endif

@@ -57,6 +57,8 @@ nonisolated(unsafe) private var signalHandlers: [Int32: (Int32) -> Void] = [:]
 func standardOutputIsTerminal() -> Bool { isatty(STDOUT_FILENO) == 1 }
 func environmentValue(_ name: String) -> String? { getenv(name).map { String(cString: $0) } }
 func writeStandardOutput(_ text: String) { fputs(text, stdout); fflush(stdout) }
+func writeStandardError(_ text: String) { fputs(text, stderr) }
+func terminate(_ code: Int32) -> Never { exit(code) }
 
 final class POSIXSession: TerminalSession {
     private let tty: Int32
@@ -79,6 +81,7 @@ final class POSIXSession: TerminalSession {
         guard tcgetattr(tty, &savedSettings) == 0 else { return }
         var raw = savedSettings
         raw.c_iflag &= ~tcflag_t(BRKINT | ICRNL | IGNBRK | IGNCR | INLCR | ISTRIP | IXON | PARMRK)
+        raw.c_oflag &= ~tcflag_t(OPOST)
         raw.c_lflag &= ~tcflag_t(ECHO | ECHONL | ICANON | IEXTEN | ISIG)
         raw.c_cflag &= ~tcflag_t(CSIZE | PARENB)
         raw.c_cflag |= tcflag_t(CS8)
@@ -125,4 +128,25 @@ final class POSIXSession: TerminalSession {
 private func Glibc_or_Darwin_write(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int { write(fd, buffer, count) }
 
 func openTerminalSession() -> TerminalSession? { POSIXSession() }
+
+#if canImport(Darwin)
+import CoreFoundation
+/// Serves the main queue on the main thread.
+func runMainQueueForever() -> Never { while true { CFRunLoopRun() } }
+#else
+/// libdispatch's descriptor for the main queue, and its own way to run what waits there.
+@_silgen_name("_dispatch_get_main_queue_port_4CF") private func mainQueueDescriptor() -> Int32
+@_silgen_name("_dispatch_main_queue_callback_4CF") private func drainMainQueue(_ message: UnsafeMutableRawPointer?)
+/// Serves the main queue on the main thread: sleeps on the queue's descriptor and runs what was put there.
+func runMainQueueForever() -> Never {
+    var waiting = pollfd(fd: mainQueueDescriptor(), events: Int16(POLLIN), revents: 0)
+    while true {
+        if poll(&waiting, 1, -1) > 0 {
+            var posted: UInt64 = 0
+            _ = read(waiting.fd, &posted, 8)      // unread, it would stay readable and the loop would never rest
+            drainMainQueue(nil)
+        }
+    }
+}
+#endif
 #endif
