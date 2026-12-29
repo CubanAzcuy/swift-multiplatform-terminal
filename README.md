@@ -95,6 +95,7 @@ the library (about two minutes); after that a new file takes seconds and an unch
 | Work | `rememberJob`, `Step`, `Tail`, `ProgressBar`, `Spinner`, `log`, `emit` |
 | Live values | `rememberProbe`, `Table` and `Field`, `Gauge`, `Sparkline`, `Status` |
 | Questions | `Confirm`, `Select`, `Button`, `Shortcut`, `KeyHints` |
+| A whole screen | `TextField`, `SelectableList` with `rememberListState()`, `Panel("Title")`, `Terminal.rows`; `runTerminal(fullscreen: true)` gives the root every row and column |
 | The tool | `runTerminal`, `ToolOptions` (flags, options, `--help`, `--plain`, `--no-color`, `--version`), `terminal.exit`, `fail`, `finish(code:)` |
 | Tests | `TerminalTest`: frames as text, keys, a clock you move by hand, fake commands |
 

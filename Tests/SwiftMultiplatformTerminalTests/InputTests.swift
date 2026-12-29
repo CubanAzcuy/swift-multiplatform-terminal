@@ -40,6 +40,14 @@ final class InputTests: XCTestCase {
         XCTAssertNil(t.exitCode, "Enter and letters stay in the field")
     }
 
+    func testKeysThatComeTogetherAreAllTyped() {
+        let (t, text) = field()
+        // A paste: no frame between the keys.
+        for key in "blade runner".map(Key.character) + [.left, .backspace] { t.host.send(key) }
+        XCTAssertEqual(text.value, "blade runnr")
+        XCTAssertEqual(t.frameShowingInverse, "blade runn[r]")
+    }
+
     func testTextSetFromOutsideHasTheCursorAtItsEnd() {
         let (t, text) = field("abc")
         XCTAssertEqual(t.frameShowingInverse, "abc[ ]")

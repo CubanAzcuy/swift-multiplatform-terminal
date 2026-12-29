@@ -36,7 +36,8 @@ public func TextField(_ value: String, onValueChange: @escaping (String) -> Void
     }
     func onKey(_ event: KeyEvent) -> Bool {
         if let onPreviewKey, onPreviewKey(event) { return true }
-        var characters = Array(value)
+        // Several keys can come in one read (a paste, fast typing) before the caller has composed again: go on from what was sent last.
+        var characters = Array(cursor.last ?? value)
         let at = min(cursor.position.value, characters.count)
         switch event.key {
         case let .character(c): characters.insert(c, at: at); change(String(characters), at + 1)

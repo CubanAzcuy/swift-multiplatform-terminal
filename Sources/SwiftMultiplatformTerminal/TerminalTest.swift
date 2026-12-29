@@ -14,7 +14,7 @@ public final class TerminalTest {
     public init(columns: Int = 80, rows: Int = 24, fullscreen: Bool = false, interactive: Bool = true, quitOn: Character? = nil,
                 commands: CommandRunner? = nil, content: @escaping () -> Void) {
         let clock = clock
-        host = TerminalHost(columns: columns, rows: interactive ? rows : unbounded, fullscreen: fullscreen, interactive: interactive,
+        host = TerminalHost(columns: columns, rows: interactive ? rows : unbounded, fullscreen: fullscreen && interactive, interactive: interactive,
                             virtualClock: { clock.nanos }, content: content)
         if let commands { host.terminal.commands = commands }
         if let quitOn { host.quitKeys = [.character(quitOn)] }
