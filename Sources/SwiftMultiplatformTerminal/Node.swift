@@ -39,6 +39,10 @@ final class Node {
     private var sizes: [Size] = []
     /// Where it was drawn last, in the canvas.
     private(set) var drawn = Rect()
+    /// Settled and printed: it takes no room and is not drawn again.
+    var printed = false
+    /// The children that are still live.
+    var shown: [Node] { children.contains { $0.printed } ? children.filter { !$0.printed } : children }
 
     init(_ layout: Layout) { self.layout = layout }
 
@@ -61,7 +65,7 @@ final class Node {
 
     @discardableResult func measure(_ c: Constraints) -> Size {
         sizes = Array(repeating: Size(), count: modifier.elements.count)
-        size = chain(0, c)
+        size = printed ? Size() : chain(0, c)
         return size
     }
     private func chain(_ i: Int, _ c: Constraints) -> Size {
@@ -94,6 +98,7 @@ final class Node {
     }
 
     func draw(_ canvas: inout Canvas, _ ox: Int, _ oy: Int, focused: Node?) {
+        if printed { return }
         let saved = canvas.clip
         drawn = Rect(x: ox, y: oy, width: size.width, height: size.height)
         canvas.clip = saved.intersection(drawn)
@@ -117,12 +122,13 @@ final class Node {
             }
         }
         layout.draw(self, &canvas, x, y)
-        for child in children { child.draw(&canvas, x + child.x, y + child.y, focused: focused) }
+        for child in shown { child.draw(&canvas, x + child.x, y + child.y, focused: focused) }
         if self === focused, modifier.highlightsFocus { canvas.addStyle(drawn, .inverse) }
     }
 
     /// The nodes Tab stops at, in the order they were written.
     func focusTargets(into list: inout [Node]) {
+        if printed { return }
         if modifier.isFocusTarget { list.append(self) }
         for c in children { c.focusTargets(into: &list) }
     }
@@ -154,7 +160,7 @@ final class LinearLayout: Layout {
     init(vertical: Bool) { self.vertical = vertical }
 
     override func measure(_ node: Node, _ c: Constraints) -> Size {
-        let children = node.children
+        let children = node.shown
         let mainMax = vertical ? c.maxHeight : c.maxWidth, crossMax = vertical ? c.maxWidth : c.maxHeight
         func limits(_ main: Int) -> Constraints {
             vertical ? Constraints(minWidth: 0, maxWidth: crossMax, minHeight: 0, maxHeight: main) : Constraints(minWidth: 0, maxWidth: main, minHeight: 0, maxHeight: crossMax)
@@ -194,9 +200,9 @@ final class BoxLayout: Layout {
     var horizontal = Alignment.start, vertical = Alignment.start
     override func measure(_ node: Node, _ c: Constraints) -> Size {
         var size = Size()
-        for child in node.children { let s = child.measure(c.loose); size = Size(width: max(size.width, s.width), height: max(size.height, s.height)) }
+        for child in node.shown { let s = child.measure(c.loose); size = Size(width: max(size.width, s.width), height: max(size.height, s.height)) }
         size = c.clamp(size)
-        for child in node.children { child.x = horizontal.offset(size.width, child.size.width); child.y = vertical.offset(size.height, child.size.height) }
+        for child in node.shown { child.x = horizontal.offset(size.width, child.size.width); child.y = vertical.offset(size.height, child.size.height) }
         return size
     }
 }

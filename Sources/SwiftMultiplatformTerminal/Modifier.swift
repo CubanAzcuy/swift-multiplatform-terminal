@@ -24,6 +24,9 @@ public struct Modifier {
         case clickable(() -> Void)
         case key((KeyEvent) -> Bool)
         case focusChanged((Bool) -> Void)
+        case meaning(Meaning)
+        case settled(Bool)
+        case field(title: String, width: FieldWidth, alignment: Alignment)
     }
     var elements: [Element] = []
     public init() {}
@@ -47,7 +50,15 @@ public struct Modifier {
     public func fillMaxSize() -> Modifier { adding(.fill(width: true, height: true)) }
     /// In a Row or Column: a share of the room the others leave.
     public func weight(_ share: Int) -> Modifier { adding(.weight(max(1, share))) }
+    /// In a Row: exactly `columns` wide. The same as `width`.
+    public func fixed(_ columns: Int) -> Modifier { width(columns) }
+    /// In a Row: what the others leave, and the first to shrink when the terminal is narrow. The same as `weight`.
+    public func fill(_ share: Int = 1) -> Modifier { weight(share) }
     public func background(_ color: Color) -> Modifier { adding(.background(color)) }
+    /// What the node stands for. Piped output and events are made from this, not from the cells.
+    public func meaning(_ meaning: Meaning) -> Modifier { adding(.meaning(meaning)) }
+    /// Once true, the node is printed one last time above the live area and leaves it: it has become scrollback.
+    public func settled(_ done: Bool = true) -> Modifier { adding(.settled(done)) }
     /// A line of box-drawing characters, one cell on every side.
     public func border(_ style: BorderStyle = .single, color: Color? = nil) -> Modifier { adding(.border(style, color)) }
     /// Tab stops here, and keys come here first. With `highlight` it is shown in inverse video while it has the focus.
@@ -75,6 +86,14 @@ public struct Modifier {
     public static func clickable(_ onClick: @escaping () -> Void) -> Modifier { empty.clickable(onClick) }
     public static func onKeyEvent(_ handler: @escaping (KeyEvent) -> Bool) -> Modifier { empty.onKeyEvent(handler) }
 
+    public static func fixed(_ columns: Int) -> Modifier { empty.width(columns) }
+    public static func fill(_ share: Int = 1) -> Modifier { empty.weight(share) }
+    public static func meaning(_ meaning: Meaning) -> Modifier { empty.meaning(meaning) }
+    public static func settled(_ done: Bool = true) -> Modifier { empty.settled(done) }
+
+    var meaning: Meaning? { for case let .meaning(m) in elements { return m }; return nil }
+    var settles: Bool { for case let .settled(done) in elements where done { return true }; return false }
+    var field: (title: String, width: FieldWidth, alignment: Alignment)? { for case let .field(t, w, a) in elements { return (t, w, a) }; return nil }
     var weight: Int? { for case let .weight(w) in elements { return w }; return nil }
     var isFocusTarget: Bool { elements.contains { if case .focusable = $0 { true } else if case .clickable = $0 { true } else { false } } }
     var highlightsFocus: Bool {
@@ -82,3 +101,33 @@ public struct Modifier {
         return false
     }
 }
+
+/// What a node stands for, as Compose's semantics: a step that is done, a gauge at 78 %.
+public struct Meaning: Hashable, Sendable {
+    public var role: String, label: String, value: String?, state: String?
+    public init(role: String, label: String, value: String? = nil, state: String? = nil) { self.role = role; self.label = label; self.value = value; self.state = state }
+    /// `ok Pull images 12.4s`
+    public var plainLine: String { [state, label, value].compactMap { $0 }.joined(separator: " ") }
+    /// `{"role":"step","label":"Pull images","state":"ok","value":"12.4s"}`
+    public var json: String {
+        func quoted(_ s: String) -> String {
+            var out = "\""
+            for u in s.unicodeScalars {
+                switch u {
+                case "\"": out += "\\\""
+                case "\\": out += "\\\\"
+                case "\n": out += "\\n"
+                case "\r": out += "\\r"
+                case "\t": out += "\\t"
+                default: if u.value < 0x20 { out += "\\u00" + (u.value < 16 ? "0" : "") + String(u.value, radix: 16) } else { out.unicodeScalars.append(u) }
+                }
+            }
+            return out + "\""
+        }
+        let pairs: [(String, String?)] = [("role", role), ("label", label), ("state", state), ("value", value)]
+        return "{" + pairs.compactMap { name, v in v.map { quoted(name) + ":" + quoted($0) } }.joined(separator: ",") + "}"
+    }
+}
+
+/// How wide a column of a Table is.
+public enum FieldWidth: Hashable, Sendable { case fixed(Int), fit, fill }

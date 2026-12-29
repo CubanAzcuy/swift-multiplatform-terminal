@@ -21,13 +21,19 @@ public final class Terminal {
         host?.end()
     }
     /// One permanent line above the live area: printed once, then it scrolls away with the rest of the terminal.
-    public func log(_ text: String, color: Color? = nil, style: TextStyle = []) { host?.log { Text(text, color: color, style: style) } }
-    /// The same for any content, drawn once at the terminal's width.
-    public func log(_ content: @escaping () -> Void) { host?.log(content) }
+    public func log(_ text: String, color: Color? = nil, style: TextStyle = []) { host?.log(text, color, style) }
     /// Milliseconds since the start. A test moves this clock by hand.
     public var milliseconds: Int { Int((host?.now() ?? 0) / 1_000_000) }
     /// Without a terminal: prints what is on screen now as plain text. With one it does nothing.
     public func printSnapshot() { host?.onSnapshot?() }
+
+    /// Work that keeps the program running: jobs and probes count themselves. The program ends when there is none left
+    /// and nothing on screen takes keys.
+    public private(set) var work = 0
+    public func beginWork() { work += 1 }
+    public func endWork() { work = max(0, work - 1); host?.onWake?() }
+    /// Counts `body` as work, for an effect of the app's own.
+    public func work<T>(_ body: () async -> T) async -> T { beginWork(); defer { endWork() }; return await body() }
 }
 
 public let LocalTerminal = staticCompositionLocalOf { Terminal.current ?? Terminal() }
@@ -45,10 +51,12 @@ final class TerminalHost {
     private var dirty = true
     private weak var focused: Node?
     /// Permanent lines not yet shown.
-    private(set) var pendingLog: [Canvas] = []
+    private(set) var pendingLog: [Settled] = []
+    struct Settled { var canvas: Canvas; var meaning: Meaning? }
+    /// Keys that end the program when nobody used them.
+    var quitKeys: Set<Key> = []
+    private var idleFrames = 0
     private(set) var ended = false
-    /// Once nothing on screen takes keys, the program ends when its effects do.
-    private var closing = false
     /// A frame is wanted; the program has ended; a snapshot was asked for.
     var onWake: (() -> Void)?, onEnd: (() -> Void)?, onSnapshot: (() -> Void)?
     var now: () -> Int64 = { Int64(DispatchTime.now().uptimeNanoseconds) }
@@ -87,11 +95,12 @@ final class TerminalHost {
         Snapshot.sendApplyNotifications()
         recomposer.frameClock.sendFrame(now())
         if recomposer.performRecompose() { dirty = true }
+        endWhenIdle()
         guard dirty else { return nil }
         dirty = false
+        if !fullscreen { settle(root) }
         let canvas = draw(root, columns: columns, maxRows: fullscreen ? rows : max(1, rows - 1), fill: fullscreen)
         if moveFocusIfLost() { dirty = true; onWake?() }
-        finishWhenIdle()
         return canvas
     }
 
@@ -103,24 +112,32 @@ final class TerminalHost {
         return canvas
     }
 
-    // MARK: Permanent lines
+    // MARK: Settling
 
-    func log(_ content: @escaping () -> Void) {
-        let top = Node(BoxLayout())
-        let once = Composition(rootNode: top, applier: NodeApplier(root: top), recomposer: recomposer)
-        let terminal = terminal
-        once.setContent { CompositionLocalProvider(LocalTerminal.provides(terminal), content: content) }
-        pendingLog.append(draw(top, columns: columns, maxRows: unbounded, fill: false))
-        once.dispose()
+    /// A node that has settled is drawn one last time, on its own, and from then on it is scrollback: it leaves the live area.
+    private func settle(_ node: Node) {
+        for child in node.children where !child.printed {
+            if child.modifier.settles {
+                pendingLog.append(Settled(canvas: draw(child, columns: columns, maxRows: unbounded, fill: false), meaning: child.modifier.meaning))
+                child.printed = true
+            } else { settle(child) }
+        }
+    }
+    func log(_ text: String, _ color: Color?, _ style: TextStyle) {
+        let lines = wrapText(text, width: columns, overflow: .clip)
+        var canvas = Canvas(width: columns, height: lines.count)
+        for (i, line) in lines.enumerated() { canvas.write(line, 0, i, foreground: color, style: style) }
+        pendingLog.append(Settled(canvas: canvas, meaning: nil))
         onWake?()
     }
-    func takeLog() -> [Canvas] { defer { pendingLog = [] }; return pendingLog }
+    func takeLog() -> [Settled] { defer { pendingLog = [] }; return pendingLog }
 
     // MARK: Keys and focus
 
     private var targets: [Node] { var list: [Node] = []; root.focusTargets(into: &list); return list }
     private var hasKeyTargets: Bool {
-        func any(_ n: Node) -> Bool { n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.children.contains(where: any) }
+        if !quitKeys.isEmpty { return true }
+        func any(_ n: Node) -> Bool { !n.printed && (n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.children.contains(where: any)) }
         return any(root)
     }
     private func focus(_ node: Node?) {
@@ -185,7 +202,7 @@ final class TerminalHost {
             switch key {
             case .tab, .backTab, .up, .down, .left, .right: _ = moveFocus(key)
             case .escape: end()
-            default: break
+            default: if quitKeys.contains(key) { end() }
             }
         }
         Snapshot.sendApplyNotifications()
@@ -206,15 +223,14 @@ final class TerminalHost {
         dirty = true
         onEnd?()
     }
-    /// Nothing on screen takes keys: the program ends when the effects have ended. Without a terminal that is so from the start.
-    private func finishWhenIdle() {
-        guard !closing, !ended, !terminal.isInteractive || !hasKeyTargets else { return }
-        closing = true
-        recomposer.close()
-        Task { @MainActor [weak self] in
-            await self?.recomposer.join()
-            self?.end()
-        }
+    /// No work left and nothing on screen that takes keys (without a terminal nothing does): the program is done.
+    /// Two frames in a row must say so, which gives a job that was waiting for another the time to begin.
+    private func endWhenIdle() {
+        guard !ended else { return }
+        if terminal.work == 0, !recomposer.hasPendingWork, !terminal.isInteractive || !hasKeyTargets {
+            idleFrames += 1
+            if idleFrames >= 2 { end() } else { onWake?() }
+        } else { idleFrames = 0 }
     }
     func dispose() { composition.dispose(); recomposer.cancel(); if Terminal.current === terminal { Terminal.current = nil } }
 }

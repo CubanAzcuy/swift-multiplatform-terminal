@@ -17,27 +17,29 @@ public enum TerminalMode: Sendable {
     /// Live on the controlling terminal even when standard output goes elsewhere: the app's own `print` is then free for a result,
     /// as in `choice=$(tool)`.
     case terminal
-    /// Plain text on standard output, no keys.
+    /// Plain text on standard output, no keys: what has settled, line by line, and what is on screen at the end.
     case plain
+    /// As `plain`, but each settled node as a line of JSON made from its meaning, for another program to read.
+    case events
 }
 
 /// Runs `content` and ends the process with the exit code the app set.
 ///
 /// By default the app is drawn below the prompt and its last frame stays there. With `fullscreen` it takes the whole terminal
 /// and leaves nothing behind. Call it from `main.swift`: `runTerminal { App() }`.
-public func runTerminal(fullscreen: Bool = false, mode: TerminalMode = .automatic, _ content: @escaping () -> Void) -> Never {
-    Task { @MainActor in exit(await terminalApp(fullscreen: fullscreen, mode: mode, content)) }
+public func runTerminal(fullscreen: Bool = false, mode: TerminalMode = .automatic, quitOn: Character? = nil, _ content: @escaping () -> Void) -> Never {
+    Task { @MainActor in exit(await terminalApp(fullscreen: fullscreen, mode: mode, quitOn: quitOn, content)) }
     dispatchMain()
 }
 
 /// The same for a program that has an `async` main of its own. Returns the exit code.
 @MainActor
-public func terminalApp(fullscreen: Bool = false, mode: TerminalMode = .automatic, _ content: @escaping () -> Void) async -> Int32 {
+public func terminalApp(fullscreen: Bool = false, mode: TerminalMode = .automatic, quitOn: Character? = nil, _ content: @escaping () -> Void) async -> Int32 {
     let live = mode == .terminal || (mode == .automatic && standardOutputIsTerminal())
     if live, let session = openTerminalSession() {
-        return await withCheckedContinuation { LiveRunner(session, fullscreen: fullscreen, content: content, done: $0).start() }
+        return await withCheckedContinuation { LiveRunner(session, fullscreen: fullscreen, quitOn: quitOn, content: content, done: $0).start() }
     }
-    return await withCheckedContinuation { PlainRunner(content: content, done: $0).start() }
+    return await withCheckedContinuation { PlainRunner(events: mode == .events, content: content, done: $0).start() }
 }
 
 /// A real terminal: frames when something changed, at most sixty a second, and nothing at all in between.
@@ -49,11 +51,12 @@ final class LiveRunner {
     /// Kept alive until the end.
     private var keep: LiveRunner?
 
-    init(_ session: TerminalSession, fullscreen: Bool, content: @escaping () -> Void, done: CheckedContinuation<Int32, Never>) {
+    init(_ session: TerminalSession, fullscreen: Bool, quitOn: Character?, content: @escaping () -> Void, done: CheckedContinuation<Int32, Never>) {
         self.session = session; self.done = done
         let size = session.size
         renderer = Renderer(depth: .detect(environmentValue), fullscreen: fullscreen) { [session] in session.write($0) }
         host = TerminalHost(columns: size.columns, rows: size.rows, fullscreen: fullscreen, content: content)
+        if let quitOn { host.quitKeys = [.character(quitOn)] }
     }
 
     func start() {
@@ -98,7 +101,7 @@ final class LiveRunner {
         lastFrame = DispatchTime.now().uptimeNanoseconds
         if let canvas = host.frame() { last = canvas }
         let log = host.takeLog()
-        renderer.render(last, log: log, repaint: repaint)
+        renderer.render(last, log: log.map(\.canvas), repaint: repaint)
         repaint = false
         if host.animates || host.wantsFrame { schedule() }
     }
@@ -122,9 +125,10 @@ final class PlainRunner {
     private var scheduled = false, last = Canvas(width: 0, height: 0)
     private var done: CheckedContinuation<Int32, Never>?
     private var keep: PlainRunner?
+    private let events: Bool
 
-    init(content: @escaping () -> Void, done: CheckedContinuation<Int32, Never>) {
-        self.done = done
+    init(events: Bool, content: @escaping () -> Void, done: CheckedContinuation<Int32, Never>) {
+        self.done = done; self.events = events
         let columns = environmentValue("COLUMNS").flatMap { Int($0) } ?? 80
         host = TerminalHost(columns: columns, rows: unbounded, interactive: false, content: content)
     }
@@ -133,7 +137,7 @@ final class PlainRunner {
         keep = self
         host.onWake = { [unowned self] in schedule() }
         host.onEnd = { [unowned self] in finish() }
-        host.onSnapshot = { [unowned self] in frame(); print(last) }
+        host.onSnapshot = { [unowned self] in frame(); if !events { print(last) } }
         watchSignals([2, 15]) { [weak self] in self?.host.interrupt(code: 128 + $0) }
         frame()
     }
@@ -146,17 +150,24 @@ final class PlainRunner {
     private func frame() {
         guard done != nil else { return }
         if let canvas = host.frame() { last = canvas }
-        for entry in host.takeLog() { print(entry) }
+        for entry in host.takeLog() { writeStandardOutput(plainText(entry, events: events)) }
         if host.wantsFrame { schedule() }
     }
     private func finish() {
         guard let done else { return }
         frame()
         self.done = nil
-        print(last)
+        if !events { print(last) }
         let code = host.terminal.exitCode
         host.dispose()
         done.resume(returning: code)
         keep = nil
     }
+}
+
+/// A settled node without a terminal: its meaning as a line, or as JSON; what has no meaning, as the text it would have shown.
+func plainText(_ entry: TerminalHost.Settled, events: Bool) -> String {
+    if events { return (entry.meaning ?? Meaning(role: "log", label: entry.canvas.text)).json + "\n" }
+    if let meaning = entry.meaning { return meaning.plainLine + "\n" }
+    return entry.canvas.height > 0 ? entry.canvas.text + "\n" : ""
 }
