@@ -199,6 +199,18 @@ final class InputTests: XCTestCase {
 
 @MainActor
 final class DialogTests: XCTestCase {
+    func testAScreenWithOnlyBackWaitsForIt() async {
+        let left = mutableStateOf(false)
+        let t = TerminalTest(columns: 20, rows: 3) {
+            Text(left.value ? "left" : "nothing to press but Escape")
+            BackHandler(enabled: !left.value) { left.value = true }
+        }
+        await t.advance(500)
+        XCTAssertNil(t.exitCode, "a Back to press is something to wait for")
+        t.press(.escape)
+        XCTAssertEqual(t.frame, "left")
+    }
+
     func testMaskedFieldNeverShowsWhatIsTyped() {
         let text = mutableStateOf("")
         let t = TerminalTest(columns: 20, rows: 4) {

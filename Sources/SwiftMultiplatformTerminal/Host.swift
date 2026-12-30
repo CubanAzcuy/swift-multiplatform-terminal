@@ -189,7 +189,7 @@ final class TerminalHost: ViewModelStoreOwner {
     private var targets: [Node] { var list: [Node] = []; root.focusTargets(into: &list); return list }
     private var hasKeyTargets: Bool {
         if !quitKeys.isEmpty { return true }
-        func any(_ n: Node) -> Bool { !n.printed && (n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.modifier.shortcut?.enabled == true || n.children.contains(where: any)) }
+        func any(_ n: Node) -> Bool { !n.printed && (n.modifier.elements.contains { if case .key = $0 { true } else { false } } || n.modifier.isFocusTarget || n.modifier.shortcut?.enabled == true || n.modifier.back?.enabled == true || n.children.contains(where: any)) }
         return any(root)
     }
     private func focus(_ node: Node?) {
