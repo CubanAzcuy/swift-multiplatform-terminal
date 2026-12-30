@@ -50,6 +50,11 @@ public final class Terminal {
     /// Without a terminal: prints what is on screen now as plain text. With one it does nothing.
     public func printSnapshot() { host?.onSnapshot?() }
 
+    /// Work to finish after the last frame and before the process ends, however it ends (the app's own end, Escape, Ctrl-C, a signal): closing
+    /// what the app started, sending a last message. The terminal is the user's again by then. It gets a few seconds.
+    public func beforeExit(_ work: @escaping () async -> Void) { exitWork.append(work) }
+    var exitWork: [() async -> Void] = []
+
     /// Work that keeps the program running: jobs and probes count themselves. The program ends when there is none left
     /// and nothing on screen takes keys.
     public private(set) var work = 0

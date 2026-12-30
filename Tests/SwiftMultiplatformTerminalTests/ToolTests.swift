@@ -224,4 +224,22 @@ final class ToolTests: XCTestCase {
         r.finish()
         XCTAssertEqual(written.removeFirst(), "\r\n")
     }
+
+    @MainActor
+    func testWorkBeforeExitIsFinishedHoweverTheProgramEnds() async {
+        var steps: [String] = []
+        let code = await terminalApp(mode: .plain) {
+            let terminal = LocalTerminal.current
+            DisposableEffect(0) { { steps.append("screen gone") } }
+            LaunchedEffect(0) { _ in
+                terminal.beforeExit {
+                    try? await Task.sleep(for: .milliseconds(30))
+                    steps.append("work done")
+                }
+                terminal.finish(code: 3)
+            }
+        }
+        XCTAssertEqual(code, 3)
+        XCTAssertEqual(steps, ["screen gone", "work done"])
+    }
 }

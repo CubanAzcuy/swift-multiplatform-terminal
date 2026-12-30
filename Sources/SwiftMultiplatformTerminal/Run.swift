@@ -38,10 +38,34 @@ public func runTerminal(fullscreen: Bool = false, mode: TerminalMode = .automati
 func terminalApp(fullscreen: Bool = false, mode: TerminalMode = .automatic, quitOn: Character? = nil, _ content: @escaping () -> Void) async -> Int32 {
     let mode = ToolFlags.events ? TerminalMode.events : ToolFlags.plain ? .plain : mode
     let live = mode == .terminal || (mode == .automatic && standardOutputIsTerminal())
+    let code: Int32
     if live, let session = openTerminalSession() {
-        return await withCheckedContinuation { LiveRunner(session, fullscreen: fullscreen, quitOn: quitOn, content: content, done: $0).start() }
+        code = await withCheckedContinuation { LiveRunner(session, fullscreen: fullscreen, quitOn: quitOn, content: content, done: $0).start() }
+    } else {
+        code = await withCheckedContinuation { PlainRunner(events: mode == .events, content: content, done: $0).start() }
     }
-    return await withCheckedContinuation { PlainRunner(events: mode == .events, content: content, done: $0).start() }
+    await ExitWork.finish()
+    return code
+}
+
+/// What the app asked to have done before the process ends (`Terminal.beforeExit`), handed over by the runner as it finishes.
+@MainActor
+enum ExitWork {
+    /// All of it gets this long together: a program that was told to end does end.
+    static var limit: Duration = .seconds(8)
+    static var pending: [() async -> Void] = []
+
+    static func finish() async {
+        let work = pending
+        pending = []
+        guard !work.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in for each in work { await each() } }
+            group.addTask { try? await Task.sleep(for: limit) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
 }
 
 /// A real terminal: frames when something changed, at most sixty a second, and nothing at all in between.
@@ -119,7 +143,10 @@ final class LiveRunner {
         renderer.finish()
         session.stop()
         let code = host.terminal.exitCode
+        // After the composition is gone: what its effects asked for as they left is part of the work.
+        let exitWork = host.terminal.exitWork
         host.dispose()
+        MainActor.assumeIsolated { ExitWork.pending = exitWork }
         done.resume(returning: code)
         keep = nil
     }
@@ -166,7 +193,10 @@ final class PlainRunner {
         self.done = nil
         if !events { print(last) }
         let code = host.terminal.exitCode
+        // After the composition is gone: what its effects asked for as they left is part of the work.
+        let exitWork = host.terminal.exitWork
         host.dispose()
+        MainActor.assumeIsolated { ExitWork.pending = exitWork }
         done.resume(returning: code)
         keep = nil
     }
