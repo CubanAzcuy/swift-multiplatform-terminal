@@ -85,6 +85,12 @@ final class Node {
             if let maxHeight { n.maxHeight = c.height(maxHeight) }
             if let minHeight { n.minHeight = min(c.height(minHeight), n.maxHeight) }
             s = chain(i + 1, n)
+        case let .scroll(state, offset):
+            var n = c
+            n.minHeight = 0; n.maxHeight = unbounded
+            let inner = chain(i + 1, n)
+            s = Size(width: inner.width, height: c.maxHeight < unbounded ? min(inner.height, c.maxHeight) : inner.height)
+            state.measured(content: inner.height, viewport: max(1, c.clamp(s).height), shown: offset)
         case let .fill(width, height):
             var n = c
             if width, c.maxWidth < unbounded { n.minWidth = c.maxWidth }
@@ -104,10 +110,16 @@ final class Node {
         canvas.clip = saved.intersection(drawn)
         defer { canvas.clip = saved }
         var x = ox, y = oy
+        var scrolled: (state: ScrollState, area: Rect)?
         for (i, e) in modifier.elements.enumerated() where i < sizes.count {
             let area = Rect(x: x, y: y, width: sizes[i].width, height: sizes[i].height)
             switch e {
             case let .background(color): canvas.fill(area, background: color)
+            case .opaque: canvas.clear(area)
+            case let .scroll(state, _):
+                canvas.clip = canvas.clip.intersection(area)
+                y -= state.drawnOffset
+                scrolled = (state, area)
             case let .padding(l, t, _, _): x += l; y += t
             case let .border(style, color, title):
                 let c = style.characters
@@ -128,9 +140,15 @@ final class Node {
         }
         layout.draw(self, &canvas, x, y)
         for child in shown { child.draw(&canvas, x + child.x, y + child.y, focused: focused) }
+        if let scrolled, scrolled.area.width > 0, scrolled.area.height > 0 {
+            if scrolled.state.drawnOffset > 0 { canvas.write("▲", scrolled.area.right - 1, scrolled.area.y, style: .dim) }
+            if scrolled.state.drawnOffset + scrolled.area.height < scrolled.state.content { canvas.write("▼", scrolled.area.right - 1, scrolled.area.bottom - 1, style: .dim) }
+        }
         if self === focused, modifier.highlightsFocus { canvas.addStyle(drawn, .inverse) }
     }
 
+    /// Whether the focus was already given to it for appearing.
+    var tookFocus = false
     /// The nodes Tab stops at, in the order they were written.
     func focusTargets(into list: inout [Node]) {
         if printed { return }

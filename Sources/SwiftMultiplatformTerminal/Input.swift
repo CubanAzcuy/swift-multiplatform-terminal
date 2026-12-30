@@ -14,11 +14,12 @@ final class TextFieldCursor {
 /// One line of text, in Compose's shape: the caller keeps `value` and gets every change.
 ///
 /// Typing, Backspace, Delete, Left, Right, Home and End work on the text; Enter calls `onSubmit`. Text longer than the field moves sideways
-/// under the cursor. `onPreviewKey` sees every key first and takes it by returning true: a screen with a list beside the field gives it
+/// under the cursor. With `mask` every character is drawn as that one, for a password or a PIN: what is typed is never on screen, in the
+/// scrollback or in the plain output. `onPreviewKey` sees every key first and takes it by returning true: a screen with a list beside the field gives it
 /// Up, Down and what else belongs to the list. Keys the field does not use go on to its parents and to `Shortcut`s.
 @Composable
 public func TextField(_ value: String, onValueChange: @escaping (String) -> Void, modifier: Modifier = Modifier(), placeholder: String = "",
-                      onPreviewKey: ((KeyEvent) -> Bool)? = nil, onSubmit: @escaping () -> Void = {}) {
+                      mask: Character? = nil, onPreviewKey: ((KeyEvent) -> Bool)? = nil, onSubmit: @escaping () -> Void = {}) {
     let cursor = remember { TextFieldCursor() }
     let count = value.count
     // A text that came from outside (the caller cleared it, or put a title there) has the cursor at its end.
@@ -56,7 +57,7 @@ public func TextField(_ value: String, onValueChange: @escaping (String) -> Void
 
     Draw(modifier.focusable(highlight: false).onFocusChanged { cursor.focused.value = $0 }.onKeyEvent(onKey),
          size: { most, _ in (most < unbounded ? most : textWidth(value) + 1, 1) }) { scope in
-        let characters = Array(value)
+        let characters = mask.map { Array(repeating: $0, count: count) } ?? Array(value)
         if characters.isEmpty, !placeholder.isEmpty {
             scope.write(placeholder, column: focused ? 1 : 0, style: .dim)
             if focused { scope.write(" ", style: .inverse) }
@@ -190,4 +191,62 @@ public func SelectableList<Item, ID: Hashable>(_ items: [Item], id: KeyPath<Item
 @Composable
 public func Panel(_ title: String? = nil, modifier: Modifier = Modifier(), style: BorderStyle = .rounded, color: Color? = nil, content: @escaping () -> Void) {
     Box(modifier.border(style, color: color, title: title), content: content)
+}
+
+// MARK: - Scrolling, dialogs, Back
+
+/// How far a scrolled content is moved up. `offset` is state: a composable that reads it is up to date.
+public final class ScrollState {
+    private let offsetStore = mutableStateOf(0)
+    /// The content's height and the room it has, known after a layout.
+    public private(set) var content = 0, viewport = 1
+    var drawnOffset = 0
+
+    public init() {}
+    public var offset: Int { get { offsetStore.value } set { let next = max(0, newValue); if offsetStore.value != next { offsetStore.value = next } } }
+    public var canScroll: Bool { content > viewport }
+
+    func measured(content: Int, viewport: Int, shown: Int) {
+        self.content = content; self.viewport = viewport
+        drawnOffset = min(shown, max(0, content - viewport))
+    }
+
+    /// PageUp and PageDown move by a page, Home and End to the ends; with `arrows` Up and Down move by a line. True when the key was used.
+    @discardableResult public func handle(_ key: Key, arrows: Bool = false) -> Bool {
+        let last = max(0, content - viewport), now = min(offset, last)
+        switch key {
+        case .pageUp: offset = max(0, now - max(1, viewport - 1))
+        case .pageDown: offset = min(last, now + max(1, viewport - 1))
+        case .home: offset = 0
+        case .end: offset = last
+        case .up where arrows: offset = max(0, now - 1)
+        case .down where arrows: offset = min(last, now + 1)
+        default: return false
+        }
+        return true
+    }
+}
+
+public func rememberScrollState(file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) -> ScrollState {
+    remember(file: file, line: line, column: column) { ScrollState() }
+}
+
+/// Escape calls `onBack` instead of ending the program, while this is on screen and `enabled`. Of several, the one written last is asked:
+/// the screen or the dialog on top. Compose's name.
+public func BackHandler(enabled: Bool = true, onBack: @escaping () -> Void) {
+    Box(Modifier().adding(.back(enabled: enabled, action: onBack)))
+}
+
+/// A box over the middle of whatever is drawn before it in the same `Box`. What is under it stays on screen around it.
+/// Give a text field in it `Modifier.focusedWhenShown()` so that typing goes there.
+///
+///     Box(Modifier.fillMaxSize()) {
+///         Screen()
+///         if asking { Dialog("Enter the PIN") { TextField(pin, onValueChange: { pin = $0 }, modifier: .focusedWhenShown(), mask: "•") } }
+///     }
+@Composable
+public func Dialog(_ title: String? = nil, modifier: Modifier = Modifier(), style: BorderStyle = .double, color: Color? = nil, content: @escaping () -> Void) {
+    Box(Modifier.fillMaxSize(), horizontal: .center, vertical: .center) {
+        Box(modifier.opaque().border(style, color: color, title: title).padding(horizontal: 1), content: content)
+    }
 }

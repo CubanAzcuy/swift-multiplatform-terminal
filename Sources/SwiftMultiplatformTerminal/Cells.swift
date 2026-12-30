@@ -82,6 +82,11 @@ struct Canvas {
         let a = area.intersection(clip)
         for row in a.y..<a.bottom { for column in a.x..<a.right { self[column, row].background = background } }
     }
+    /// Empty cells, as before anything was drawn there.
+    mutating func clear(_ area: Rect) {
+        let a = area.intersection(clip)
+        for row in a.y..<a.bottom { for column in a.x..<a.right { self[column, row] = Cell() } }
+    }
     mutating func addStyle(_ area: Rect, _ style: TextStyle) {
         let a = area.intersection(clip)
         for row in a.y..<a.bottom { for column in a.x..<a.right { self[column, row].style.formUnion(style) } }

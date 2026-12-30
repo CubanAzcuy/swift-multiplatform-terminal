@@ -196,3 +196,83 @@ final class InputTests: XCTestCase {
             """)
     }
 }
+
+@MainActor
+final class DialogTests: XCTestCase {
+    func testMaskedFieldNeverShowsWhatIsTyped() {
+        let text = mutableStateOf("")
+        let t = TerminalTest(columns: 20, rows: 4) {
+            TextField(text.value, onValueChange: { text.value = $0 }, mask: "•")
+        }
+        t.type("s3cret")
+        XCTAssertEqual(text.value, "s3cret")
+        XCTAssertEqual(t.frameShowingInverse, "••••••[ ]")
+        t.press(.left, .backspace)
+        XCTAssertEqual(text.value, "s3crt")
+        XCTAssertEqual(t.frameShowingInverse, "••••[•]")
+        XCTAssertFalse((t.frame + t.scrollback + t.plainOutput + t.events.joined()).contains("s3c"))
+    }
+
+    func testDialogLiesOverTheScreenAndTakesTheFocus() {
+        let asking = mutableStateOf(false), below = mutableStateOf(""), pin = mutableStateOf("")
+        let t = TerminalTest(columns: 30, rows: 7, fullscreen: true) {
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize()) {
+                    for row in 0..<6 { key(row) { Text(String(repeating: "x", count: 30)) } }
+                    TextField(below.value, onValueChange: { below.value = $0 })
+                }
+                if asking.value {
+                    Dialog("PIN", modifier: Modifier.width(12)) {
+                        TextField(pin.value, onValueChange: { pin.value = $0 }, modifier: Modifier.focusedWhenShown().fillMaxWidth(), mask: "*")
+                    }
+                    BackHandler { asking.value = false }
+                }
+            }
+        }
+        t.type("a")
+        XCTAssertEqual(below.value, "a")
+        asking.value = true
+        XCTAssertTrue(t.frame.contains("PIN"))      // the focus moves with the frame that shows the dialog
+        t.type("12")
+        XCTAssertEqual(pin.value, "12")
+        XCTAssertEqual(below.value, "a", "typing goes to the dialog")
+        XCTAssertEqual(t.frame, """
+            xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+            xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+            xxxxxxxxx╔═ PIN ════╗xxxxxxxxx
+            xxxxxxxxx║ **       ║xxxxxxxxx
+            xxxxxxxxx╚══════════╝xxxxxxxxx
+            xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+            a
+            """)
+        t.press(.escape)          // Back closes the dialog; the program goes on and the focus returns
+        XCTAssertNil(t.exitCode)
+        XCTAssertFalse(t.frame.contains("PIN"))
+        t.type("b")
+        XCTAssertEqual(below.value, "ab")
+        t.press(.escape)          // no Back handler left: Escape ends the program
+        XCTAssertEqual(t.exitCode, 0)
+    }
+
+    func testLongTextScrolls() {
+        let scroll = ScrollState()
+        let t = TerminalTest(columns: 12, rows: 4, fullscreen: true) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).onKeyEvent { scroll.handle($0.key, arrows: true) }.focusable(highlight: false)) {
+                for row in 1...9 { key(row) { Text("line \(row)") } }
+            }
+        }
+        XCTAssertEqual(t.frame, "line 1\nline 2\nline 3\nline 4     ▼")
+        XCTAssertTrue(scroll.canScroll)
+        t.press(.down)
+        XCTAssertEqual(t.frame, "line 2     ▲\nline 3\nline 4\nline 5     ▼")
+        t.press(.pageDown)
+        XCTAssertEqual(t.frame, "line 5     ▲\nline 6\nline 7\nline 8     ▼")
+        t.press(.pageDown, .pageDown)
+        XCTAssertEqual(t.frame, "line 6     ▲\nline 7\nline 8\nline 9")
+        t.press(.home)
+        XCTAssertEqual(t.frame, "line 1\nline 2\nline 3\nline 4     ▼")
+        t.resize(columns: 12, rows: 10)
+        XCTAssertFalse(t.frame.contains("▼"))
+        XCTAssertFalse(scroll.canScroll)
+    }
+}

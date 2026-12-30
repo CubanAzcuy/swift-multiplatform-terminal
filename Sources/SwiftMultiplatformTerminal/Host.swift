@@ -177,8 +177,14 @@ final class TerminalHost: ViewModelStoreOwner {
         guard terminal.isInteractive else { return "" }      // nobody to press them
         var parts = shortcuts.filter(\.enabled).map { "\($0.key.hint) \($0.label)" }
         for case let .character(c) in quitKeys.sorted(by: { "\($0)" < "\($1)" }) { parts.append("\(c) quit") }
-        if !parts.isEmpty, !parts.contains(where: { $0.hasSuffix(" quit") }) { parts.append("esc quit") }
+        if !parts.isEmpty, !parts.contains(where: { $0.hasSuffix(" quit") }) { parts.append(backHandlers.contains(where: \.enabled) ? "esc back" : "esc quit") }
         return parts.joined(separator: " · ")
+    }
+    private var backHandlers: [(enabled: Bool, action: () -> Void)] {
+        var found: [(enabled: Bool, action: () -> Void)] = []
+        func walk(_ n: Node) { if n.printed { return }; if let b = n.modifier.back { found.append(b) }; for c in n.children { walk(c) } }
+        walk(root)
+        return found
     }
     private var targets: [Node] { var list: [Node] = []; root.focusTargets(into: &list); return list }
     private var hasKeyTargets: Bool {
@@ -194,6 +200,11 @@ final class TerminalHost: ViewModelStoreOwner {
     }
     /// The focus goes to the first node that takes it when nothing has it, or what had it is gone.
     private func moveFocusIfLost() -> Bool {
+        // A node that asks for the focus gets it once, when it appears.
+        if let wants = targets.last(where: { $0.modifier.wantsFocus && !$0.tookFocus }) {
+            for node in targets where node.modifier.wantsFocus { node.tookFocus = true }
+            if wants !== focused { focus(wants); return true }
+        }
         if let f = focused, f.isUnder(root), f.modifier.isFocusTarget { return false }
         let first = targets.first
         if first == nil && focused == nil { return false }
@@ -244,6 +255,8 @@ final class TerminalHost: ViewModelStoreOwner {
                 if case let .clickable(action) = element, key == .enter || key == .character(" ") { action(); used = true; break search }
             }
         }
+        // Escape is Back where the app says so: the handler written last, which is the screen or dialog on top.
+        if !used, key == .escape, let back = backHandlers.last(where: \.enabled) { back.action(); used = true }
         if !used, let hit = shortcuts.first(where: { $0.key == key && $0.enabled }) { hit.action(); used = true }
         if !used {
             switch key {

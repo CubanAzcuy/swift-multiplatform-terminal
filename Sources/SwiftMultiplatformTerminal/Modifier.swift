@@ -28,6 +28,10 @@ public struct Modifier {
         case settled(Bool)
         case shortcut(key: Key, label: String, enabled: Bool, action: () -> Void)
         case field(title: String, width: FieldWidth, alignment: Alignment)
+        case opaque
+        case scroll(ScrollState, offset: Int)
+        case back(enabled: Bool, action: () -> Void)
+        case autofocus
     }
     var elements: [Element] = []
     public init() {}
@@ -63,6 +67,13 @@ public struct Modifier {
     /// A line of box-drawing characters, one cell on every side.
     /// `title` is written into the top line: `╭─ Results ───╮`.
     public func border(_ style: BorderStyle = .single, color: Color? = nil, title: String? = nil) -> Modifier { adding(.border(style, color, title: title)) }
+    /// Clears what was drawn under it: for a box that lies over others, as a dialog does.
+    public func opaque() -> Modifier { adding(.opaque) }
+    /// The content may be taller than the room: it is drawn from `state.offset` down, with `▲` `▼` at the right edge when there is more.
+    /// The keys are the caller's to route: `state.handle(key)`.
+    public func verticalScroll(_ state: ScrollState) -> Modifier { adding(.scroll(state, offset: state.offset)) }
+    /// The focus comes here when this node appears: the field of a dialog that opens over a screen.
+    public func focusedWhenShown() -> Modifier { adding(.autofocus) }
     /// Tab stops here, and keys come here first. With `highlight` it is shown in inverse video while it has the focus.
     public func focusable(highlight: Bool = true) -> Modifier { adding(.focusable(highlight: highlight)) }
     /// Focusable, and Enter or Space call `onClick`.
@@ -88,6 +99,9 @@ public struct Modifier {
     public static func clickable(_ onClick: @escaping () -> Void) -> Modifier { empty.clickable(onClick) }
     public static func onKeyEvent(_ handler: @escaping (KeyEvent) -> Bool) -> Modifier { empty.onKeyEvent(handler) }
 
+    public static func opaque() -> Modifier { empty.opaque() }
+    public static func verticalScroll(_ state: ScrollState) -> Modifier { empty.verticalScroll(state) }
+    public static func focusedWhenShown() -> Modifier { empty.focusedWhenShown() }
     public static func fixed(_ columns: Int) -> Modifier { empty.width(columns) }
     public static func fill(_ share: Int = 1) -> Modifier { empty.weight(share) }
     public static func meaning(_ meaning: Meaning) -> Modifier { empty.meaning(meaning) }
@@ -97,6 +111,8 @@ public struct Modifier {
     var settles: Bool { for case let .settled(done) in elements where done { return true }; return false }
     var field: (title: String, width: FieldWidth, alignment: Alignment)? { for case let .field(t, w, a) in elements { return (t, w, a) }; return nil }
     var shortcut: (key: Key, label: String, enabled: Bool, action: () -> Void)? { for case let .shortcut(k, l, e, a) in elements { return (k, l, e, a) }; return nil }
+    var back: (enabled: Bool, action: () -> Void)? { for case let .back(e, a) in elements { return (e, a) }; return nil }
+    var wantsFocus: Bool { elements.contains { if case .autofocus = $0 { true } else { false } } }
     var weight: Int? { for case let .weight(w) in elements { return w }; return nil }
     var isFocusTarget: Bool { elements.contains { if case .focusable = $0 { true } else if case .clickable = $0 { true } else { false } } }
     var highlightsFocus: Bool {
