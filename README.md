@@ -98,6 +98,7 @@ the library (about two minutes); after that a new file takes seconds and an unch
 | A whole screen | `TextField`, `SelectableList` with `rememberListState()`, `Panel("Title")`, `Terminal.rows`; `runTerminal(fullscreen: true)` gives the root every row and column |
 | Secrets, dialogs, long text, Back | `TextField(mask: "•")` never draws or settles what is typed; `Dialog("Title") { }` over a screen, with `Modifier.focusedWhenShown()` on its field; `Modifier.verticalScroll(rememberScrollState())`; `BackHandler { }` gets Escape before the program ends, and is something the program waits for |
 | The tool | `runTerminal`, `ToolOptions` (flags, options, `--help`, `--plain`, `--no-color`, `--version`), `terminal.exit`, `fail`, `finish(code:)` |
+| Another program on the same screen | `terminal.lendScreen()` stops drawing and leaves the screen to a program the app started (a video player, an editor) while keys still come to the app; `terminal.takeBackScreen()`, once that program has ended, sets the screen up again and draws everything at the size it has now; `TerminalTest.isScreenLent` |
 | Tests | `TerminalTest`: frames as text, keys, a clock you move by hand, fake commands |
 
 `viewModel { }` from the runtime works: the terminal is the store's owner and clears it at the end.

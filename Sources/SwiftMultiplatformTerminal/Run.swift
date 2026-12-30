@@ -130,9 +130,15 @@ final class LiveRunner {
         // The program can end inside that frame (its work was done): the last frame is drawn by then, and nothing may follow it.
         guard done != nil else { return }
         if let canvas { last = canvas }
-        let log = host.takeLog()
-        renderer.render(last, log: log.map(\.canvas), repaint: repaint)
-        repaint = false
+        // Lent to another program: the app goes on, and nothing of it is written. Permanent lines wait.
+        if host.terminal.isScreenLent {
+            renderer.lend()
+        } else {
+            renderer.takeBack()
+            let log = host.takeLog()
+            renderer.render(last, log: log.map(\.canvas), repaint: repaint)
+            repaint = false
+        }
         if host.animates || host.wantsFrame { schedule() }
     }
 

@@ -55,6 +55,23 @@ public final class Terminal {
     public func beforeExit(_ work: @escaping () async -> Void) { exitWork.append(work) }
     var exitWork: [() async -> Void] = []
 
+    /// True while the screen is another program's: see `lendScreen`.
+    public private(set) var isScreenLent = false
+    /// Leaves the screen to a program the app started, one that draws on the same terminal (a video player, an editor): from the next
+    /// frame nothing is drawn. Keys still come to the app, its effects still run, and what it would show keeps up with its state.
+    public func lendScreen() {
+        guard !isScreenLent else { return }
+        isScreenLent = true
+        host?.onWake?()
+    }
+    /// The screen is the app's again: it is set up as at the start and drawn whole, at the size it has now. Call it when the other
+    /// program has ended, or it draws over the app.
+    public func takeBackScreen() {
+        guard isScreenLent else { return }
+        isScreenLent = false
+        host?.onWake?()
+    }
+
     /// Work that keeps the program running: jobs and probes count themselves. The program ends when there is none left
     /// and nothing on screen takes keys.
     public private(set) var work = 0

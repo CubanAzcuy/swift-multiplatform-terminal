@@ -226,6 +226,54 @@ final class ToolTests: XCTestCase {
     }
 
     @MainActor
+    func testAScreenLentToAnotherProgramTakesKeysAndDrawsNothingUntilTakenBack() async {
+        let t = TerminalTest(columns: 30, rows: 4, fullscreen: true) {
+            let terminal = LocalTerminal.current
+            let presses = remember { mutableStateOf(0) }
+            Column {
+                Text("pressed \(presses.value) · \(terminal.columns) wide")
+                Shortcut("l", "lend") { terminal.lendScreen() }
+                Shortcut("b", "back") { terminal.takeBackScreen() }
+                Shortcut("x", "count") { presses.value += 1 }
+            }
+        }
+        XCTAssertTrue(t.frame.hasPrefix("pressed 0 · 30 wide"), t.frame)
+        t.press(.character("l"))
+        await t.idle()
+        XCTAssertTrue(t.isScreenLent)
+        XCTAssertEqual(t.frame, "", "nothing of the app is on screen")
+        // Keys still come, and the window can change size meanwhile.
+        t.press(.character("x"), .character("x"))
+        t.resize(columns: 44, rows: 6)
+        await t.idle()
+        XCTAssertEqual(t.frame, "")
+        XCTAssertNil(t.exitCode)
+        t.press(.character("b"))
+        await t.idle()
+        XCTAssertFalse(t.isScreenLent)
+        XCTAssertTrue(t.frame.hasPrefix("pressed 2 · 44 wide"), "as the app is now, at the size it has now: " + t.frame)
+    }
+
+    func testTakingTheScreenBackSetsItUpAgainAndDrawsEverything() {
+        var written: [String] = []
+        let r = Renderer(depth: .none, fullscreen: true) { written.append($0.replacingOccurrences(of: "\u{1B}", with: "^")) }
+        func canvas(_ rows: [String]) -> Canvas { var c = Canvas(width: 10, height: rows.count); for (i, s) in rows.enumerated() { c.write(s, 0, i) }; return c }
+        r.render(canvas(["one", "two"]))
+        written = []
+        r.takeBack()
+        XCTAssertTrue(written.isEmpty, "it was not lent")
+        r.lend()
+        r.lend()
+        XCTAssertEqual(written, ["^[?2026l^[0m"])
+        written = []
+        r.takeBack()
+        // The alternate screen again, the cursor hidden, empty; then the same frame whole, though no row of it changed.
+        XCTAssertEqual(written.removeFirst(), "^[?1049h^[H^[?25l^[0m^[2J^[H")
+        r.render(canvas(["one", "two"]))
+        XCTAssertEqual(written.removeFirst(), "^[?2026hone\r\ntwo^[?2026l")
+    }
+
+    @MainActor
     func testWorkBeforeExitIsFinishedHoweverTheProgramEnds() async {
         var steps: [String] = []
         let code = await terminalApp(mode: .plain) {

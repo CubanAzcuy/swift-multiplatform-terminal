@@ -31,7 +31,10 @@ public final class TerminalTest {
     }
 
     /// The live area as text, without the spaces at the ends of its rows.
-    public var frame: String { pump(); return last.text }
+    /// Empty while the screen is lent to another program: the app shows nothing then.
+    public var frame: String { pump(); return host.terminal.isScreenLent ? "" : last.text }
+    /// True while the app has lent the screen to another program.
+    public var isScreenLent: Bool { host.terminal.isScreenLent }
     /// The frame with every cell in inverse video in brackets, to see a cursor or the focus: `bla[d]e`, `blade[ ]`.
     public var frameShowingInverse: String {
         pump()

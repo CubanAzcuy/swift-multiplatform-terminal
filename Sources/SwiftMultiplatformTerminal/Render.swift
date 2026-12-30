@@ -99,6 +99,22 @@ final class Renderer {
         write("\(escape)[?2026h" + out + "\(escape)[?2026l")
     }
 
+    private(set) var isLent = false
+    /// The screen goes to another program: nothing half-said is left open, and what is shown is no longer known.
+    func lend() {
+        guard !isLent else { return }
+        isLent = true
+        write("\(escape)[?2026l\(escape)[0m")
+    }
+    /// The screen is ours again: set up as at the start (the other program may have left the alternate screen and shown the cursor),
+    /// emptied, and the next frame is drawn whole.
+    func takeBack() {
+        guard isLent else { return }
+        isLent = false
+        write(SessionCodes.enter(fullscreen: fullscreen) + "\(escape)[0m" + (fullscreen ? "\(escape)[2J\(escape)[H" : "\r\(escape)[J"))
+        shown = []; hasFrame = false; cursorRow = 0
+    }
+
     /// The cursor under the last frame, which stays where it is.
     func finish() {
         guard hasFrame else { return }
