@@ -59,6 +59,8 @@ public final class TerminalTest {
     public func resize(columns: Int, rows: Int) { host.resize(columns: columns, rows: rows); pump() }
 
     /// Moves the clock on in steps and lets effects run in between.
+    /// On the main thread, where the app's own effects run: a composition drawn from another thread while they change its state loses wake-ups.
+    @MainActor
     public func advance(_ milliseconds: Int, step: Int = 50) async {
         var left = milliseconds
         repeat {
@@ -70,6 +72,7 @@ public final class TerminalTest {
         pump()
     }
     /// Lets effects that are ready run, without moving the clock.
+    @MainActor
     public func idle() async { await advance(0) }
 
     public func close() { host.dispose() }
