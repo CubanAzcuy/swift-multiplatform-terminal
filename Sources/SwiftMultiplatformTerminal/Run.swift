@@ -55,9 +55,16 @@ enum ExitWork {
     static var limit: Duration = .seconds(8)
     static var pending: [() async -> Void] = []
 
+    /// After the work, whether it was finished or not: the terminal goes back to the user, when that had to wait.
+    static var last: (() -> Void)?
+
     static func finish() async {
         let work = pending
         pending = []
+        defer {
+            last?()
+            last = nil
+        }
         guard !work.isEmpty else { return }
         await withTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor in for each in work { await each() } }
@@ -95,6 +102,8 @@ final class LiveRunner {
     }
 
     private func handle(_ event: SessionEvent) {
+        // Ended, with only the last work to wait for: nothing listens any more.
+        guard done != nil else { return }
         switch event {
         case let .input(bytes):
             for key in parser.take(bytes) { host.send(key) }
@@ -146,13 +155,22 @@ final class LiveRunner {
         guard let done else { return }
         frame()
         self.done = nil
-        renderer.finish()
-        session.stop()
+        // Lent to another program that still draws: the terminal is given back to the user only when the app's last work, which
+        // closes that program, is done. Else its last frames would land on the user's own screen.
+        let lent = host.terminal.isScreenLent
+        if !lent {
+            renderer.finish()
+            session.stop()
+        }
         let code = host.terminal.exitCode
         // After the composition is gone: what its effects asked for as they left is part of the work.
         let exitWork = host.terminal.exitWork
         host.dispose()
-        MainActor.assumeIsolated { ExitWork.pending = exitWork }
+        let session = session
+        MainActor.assumeIsolated {
+            ExitWork.pending = exitWork
+            ExitWork.last = lent ? { session.stop() } : nil
+        }
         done.resume(returning: code)
         keep = nil
     }
