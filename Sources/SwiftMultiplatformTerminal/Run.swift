@@ -97,7 +97,8 @@ final class LiveRunner {
         keep = self
         host.onWake = { [unowned self] in schedule() }
         host.onEnd = { [unowned self] in finish() }
-        session.start(fullscreen: host.fullscreen) { [unowned self] in handle($0) }
+        // Weak: a closed terminal is told twice (the hang-up signal, and the read that ends), and the second comes after the end.
+        session.start(fullscreen: host.fullscreen) { [weak self] in self?.handle($0) }
         frame()
     }
 
