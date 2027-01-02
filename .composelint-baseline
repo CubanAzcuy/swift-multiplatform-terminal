@@ -1,0 +1,2 @@
+Sources/SwiftMultiplatformTerminal/Input.swift:ParameterOrder:'Dialog': modifier should be the first optional parameter
+Sources/SwiftMultiplatformTerminal/Input.swift:ParameterOrder:'Panel': modifier should be the first optional parameter
