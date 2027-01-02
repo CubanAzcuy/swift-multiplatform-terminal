@@ -63,7 +63,8 @@ struct TextBuffer {
     }
 
     var selectedText: String {
-        guard let (start, end) = selection else { return "" }
+        guard let range = selection else { return "" }
+        let start = range.start, end = range.end
         if start.line == end.line { return String(lines[start.line].prefix(end.column).dropFirst(start.column)) }
         var parts = [String(lines[start.line].dropFirst(start.column))]
         parts += lines[(start.line + 1)..<end.line]
@@ -139,7 +140,7 @@ struct TextBuffer {
     mutating func insertIndent() { insert(indentUnit) }
 
     mutating func backspace() {
-        if let (start, end) = selection { return replace(start, end, with: "", kind: .other) }
+        if let range = selection { return replace(range.start, range.end, with: "", kind: .other) }
         var start = cursor
         if start.column > 0 { start.column -= 1 }
         else if start.line > 0 { start = TextPosition(line: start.line - 1, column: lines[start.line - 1].count) }
@@ -148,7 +149,7 @@ struct TextBuffer {
     }
 
     mutating func deleteForward() {
-        if let (start, end) = selection { return replace(start, end, with: "", kind: .other) }
+        if let range = selection { return replace(range.start, range.end, with: "", kind: .other) }
         var end = cursor
         if end.column < lines[end.line].count { end.column += 1 }
         else if end.line < lines.count - 1 { end = TextPosition(line: end.line + 1, column: 0) }
