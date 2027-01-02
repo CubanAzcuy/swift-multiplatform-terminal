@@ -287,4 +287,41 @@ final class DialogTests: XCTestCase {
         XCTAssertFalse(t.frame.contains("▼"))
         XCTAssertFalse(scroll.canScroll)
     }
+
+    func testShiftedKeysFromEscapeCodes() {
+        var p = KeyParser()
+        XCTAssertEqual(p.take(Array("\u{1B}[1;2A\u{1B}[1;2B\u{1B}[1;2C\u{1B}[1;6D\u{1B}[1;2H\u{1B}[1;2F\u{1B}[5;2~\u{1B}[6;2~\u{1B}[3;2~".utf8)),
+                       [.shift(.up), .shift(.down), .shift(.right), .shift(.left), .shift(.home), .shift(.end), .shift(.pageUp), .shift(.pageDown), .shift(.delete)])
+        XCTAssertEqual(p.take(Array("\u{1B}[1;5A".utf8)), [.up], "Ctrl alone is not Shift")
+        XCTAssertEqual(Key.shift(.up).hint, "shift-↑")
+    }
+
+    func testShiftWithAKeyNobodyTakesIsTheKeyAlone() {
+        var got: [Key] = []
+        let t = TerminalTest(columns: 10, rows: 3) {
+            Box(Modifier.focusable(highlight: false).onKeyEvent { event in
+                guard event.key == .up || event.key == .shift(.down) else { return false }
+                got.append(event.key); return true
+            }) { Text("x") }
+        }
+        t.press(.shift(.up), .shift(.down))
+        XCTAssertEqual(got, [.up, .shift(.down)])
+    }
+
+    func testControlCGoesToTheAppThatAsksForIt() {
+        var took = true, got = 0
+        let t = TerminalTest(columns: 10, rows: 3) {
+            Box(Modifier.focusable(highlight: false).onKeyEvent { event in
+                guard event.key == .control("c"), took else { return false }
+                got += 1; return true
+            }) { Text("x") }
+        }
+        t.terminal.handlesControlC = true
+        t.press(.control("c"))
+        XCTAssertEqual(got, 1)
+        XCTAssertNil(t.exitCode)
+        took = false
+        t.press(.control("c"))
+        XCTAssertEqual(t.exitCode, 130, "nobody took it: it ends the program")
+    }
 }

@@ -1,11 +1,13 @@
 // Keys, and the bytes a terminal sends for them (the escape codes every terminal knows; no mouse, no Kitty protocol).
 
-public enum Key: Hashable, Sendable {
+public indirect enum Key: Hashable, Sendable {
     case up, down, left, right, tab, backTab, enter, escape, backspace, delete, home, end, pageUp, pageDown
     /// What was typed, Space too.
     case character(Character)
     /// Ctrl with a letter, in lower case: Ctrl-C is `.control("c")`.
     case control(Character)
+    /// Shift with an arrow, Home, End, PageUp, PageDown or Delete. Where nothing takes it, it counts as the key alone.
+    case shift(Key)
 }
 
 public struct KeyEvent: Hashable, Sendable {
@@ -49,25 +51,29 @@ struct KeyParser {
                     while end < bytes.count && !(0x40...0x7E).contains(bytes[end]) { end += 1 }
                     guard end < bytes.count else { if final { i = bytes.count }; break loop }
                     let parameters = String(decoding: bytes[(i + 2)..<end], as: UTF8.self).split(separator: ";").map { Int($0) ?? 0 }
+                    var key: Key?
                     switch bytes[end] {
-                    case 0x41: out.append(.up)
-                    case 0x42: out.append(.down)
-                    case 0x43: out.append(.right)
-                    case 0x44: out.append(.left)
-                    case 0x48: out.append(.home)
-                    case 0x46: out.append(.end)
-                    case 0x5A: out.append(.backTab)
+                    case 0x41: key = .up
+                    case 0x42: key = .down
+                    case 0x43: key = .right
+                    case 0x44: key = .left
+                    case 0x48: key = .home
+                    case 0x46: key = .end
+                    case 0x5A: key = .backTab
                     case 0x7E:
                         switch parameters.first ?? 0 {
-                        case 1, 7: out.append(.home)
-                        case 4, 8: out.append(.end)
-                        case 3: out.append(.delete)
-                        case 5: out.append(.pageUp)
-                        case 6: out.append(.pageDown)
+                        case 1, 7: key = .home
+                        case 4, 8: key = .end
+                        case 3: key = .delete
+                        case 5: key = .pageUp
+                        case 6: key = .pageDown
                         default: break
                         }
                     default: break         // a key or an answer this parser does not know
                     }
+                    // The second parameter is one more than the modifiers held; Shift is the first bit.
+                    let shift = parameters.count > 1 && parameters[1] > 0 && (parameters[1] - 1) & 1 == 1
+                    if let key { out.append(shift && key != .backTab ? .shift(key) : key) }
                     i = end + 1
                 } else if next == 0x4F {   // SS3
                     guard i + 2 < bytes.count else { if final { i = bytes.count }; break loop }
@@ -112,6 +118,7 @@ public extension Key {
         case .end: "end"
         case .pageUp: "pgup"
         case .pageDown: "pgdn"
+        case let .shift(key): "shift-" + key.hint
         }
     }
 }

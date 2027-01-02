@@ -23,6 +23,9 @@ public final class Terminal {
     var failedJobs = 0
     /// False when the output is a pipe or a file: then there are no keys and nothing is redrawn.
     public internal(set) var isInteractive = true
+    /// True: Ctrl-C is first offered to the app's key handlers, and ends the program only when none takes it. For an app with
+    /// something to lose, such as unsaved text. A signal from outside ends the program as ever.
+    public var handlesControlC = false
     /// Runs commands; a test puts a fake one here.
     public var commands: CommandRunner = SystemCommandRunner()
 
@@ -262,7 +265,26 @@ final class TerminalHost: ViewModelStoreOwner {
     /// A key from the terminal: to the focused node and up through its parents, then to the focus, then Escape ends the program.
     func send(_ key: Key) {
         guard !ended else { return }
-        if key == .control("c") { interrupt(); return }
+        if key == .control("c"), !terminal.handlesControlC { interrupt(); return }
+        if !offer(key) {
+            // Shift with a key that nobody takes is the key alone.
+            var plain = key
+            if case let .shift(inner) = key { plain = inner }
+            if plain == key || !offer(plain) {
+                switch plain {
+                case .tab, .backTab, .up, .down, .left, .right: _ = moveFocus(plain)
+                case .escape: end()
+                case .control("c"): interrupt(); return
+                default: if quitKeys.contains(plain) { end() }
+                }
+            }
+        }
+        Snapshot.sendApplyNotifications()
+        onWake?()
+    }
+
+    /// True when a key handler, a Back handler or a shortcut took the key.
+    private func offer(_ key: Key) -> Bool {
         let event = KeyEvent(key)
         var path: [Node] = []
         if let f = focused { var n: Node? = f; while let m = n { path.append(m); n = m.parent } }
@@ -270,25 +292,16 @@ final class TerminalHost: ViewModelStoreOwner {
             func collect(_ n: Node) { for c in n.children { collect(c) }; path.append(n) }
             collect(root)
         }
-        var used = false
-        search: for node in path {
+        for node in path {
             for element in node.modifier.elements.reversed() {
-                if case let .key(handler) = element, handler(event) { used = true; break search }
-                if case let .clickable(action) = element, key == .enter || key == .character(" ") { action(); used = true; break search }
+                if case let .key(handler) = element, handler(event) { return true }
+                if case let .clickable(action) = element, key == .enter || key == .character(" ") { action(); return true }
             }
         }
         // Escape is Back where the app says so: the handler written last, which is the screen or dialog on top.
-        if !used, key == .escape, let back = backHandlers.last(where: \.enabled) { back.action(); used = true }
-        if !used, let hit = shortcuts.first(where: { $0.key == key && $0.enabled }) { hit.action(); used = true }
-        if !used {
-            switch key {
-            case .tab, .backTab, .up, .down, .left, .right: _ = moveFocus(key)
-            case .escape: end()
-            default: if quitKeys.contains(key) { end() }
-            }
-        }
-        Snapshot.sendApplyNotifications()
-        onWake?()
+        if key == .escape, let back = backHandlers.last(where: \.enabled) { back.action(); return true }
+        if let hit = shortcuts.first(where: { $0.key == key && $0.enabled }) { hit.action(); return true }
+        return false
     }
 
     // MARK: The end
