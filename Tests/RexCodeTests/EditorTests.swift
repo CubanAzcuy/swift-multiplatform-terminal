@@ -5,7 +5,8 @@ import SwiftMultiplatformTerminal
 
 @MainActor
 final class EditorTests: XCTestCase {
-    private var folder = URL(fileURLWithPath: NSTemporaryDirectory())
+    // setUp and tearDown are not on the main actor in Linux XCTest.
+    nonisolated(unsafe) private var folder = URL(fileURLWithPath: NSTemporaryDirectory())
 
     override func setUpWithError() throws {
         folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("rexcode-" + UUID().uuidString)
