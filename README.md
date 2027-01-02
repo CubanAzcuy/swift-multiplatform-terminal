@@ -124,6 +124,23 @@ vm=$(.build/debug/Pick)      # a list on the terminal, the choice on standard ou
 swift run Report             # the same with Foundation: Process, FileManager, JSONDecoder
 ```
 
+## RexCode
+
+A code reader and editor for one file, in this package: line numbers, Swift colours, selection, undo.
+
+```sh
+swift run RexCode Package.swift
+```
+
+| Key | |
+|---|---|
+| Arrows, PageUp, PageDown, Home, End | move; with Shift they select |
+| Ctrl-T, Ctrl-B | to the start, to the end |
+| Ctrl-A | select all |
+| Ctrl-Z, Ctrl-Y | undo, redo |
+| Ctrl-S | save |
+| Ctrl-Q | quit; asks when something is unsaved |
+
 ## Test
 
 ```sh

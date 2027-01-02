@@ -16,6 +16,9 @@ let package = Package(
         // Compose for a terminal: the runtime alone, with a small tree of nodes measured and drawn in whole character cells.
         .target(name: "SwiftMultiplatformTerminal", dependencies: [runtime]),
         .testTarget(name: "SwiftMultiplatformTerminalTests", dependencies: ["SwiftMultiplatformTerminal", runtime]),
+        // A code reader and editor made with it. Not a product: run it here with `swift run RexCode file`.
+        .executableTarget(name: "RexCode", dependencies: ["SwiftMultiplatformTerminal", runtime], path: "Examples/RexCode"),
+        .testTarget(name: "RexCodeTests", dependencies: ["RexCode", "SwiftMultiplatformTerminal", runtime]),
     ],
     swiftLanguageModes: [.v5]
 )
